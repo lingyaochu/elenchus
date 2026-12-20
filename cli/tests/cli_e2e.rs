@@ -77,10 +77,11 @@ fn full_lifecycle_with_telemetry_and_cleanup() {
     assert!(out.contains("Phase: Guide (B)"));
     assert!(out.contains("Faded Worked Example Entry"));
 
-    // 4. Blackbox an agreed prerequisite
+    // 4. Blackbox alias still seals an agreed prerequisite
     let (ok, out, err) = run_cli(&dir, &["blackbox", "--item", "Euler's formula"]);
     assert!(ok, "blackbox failed: {err}");
-    assert!(out.contains("Blackboxes (do NOT test internals): Euler's formula"));
+    assert!(out.contains("Sealed (Encapsulated"));
+    assert!(out.contains("#1: Euler's formula"));
 
     // 5. Enter Dissonance from B -> escalate fail x2 -> resolve back to B at Medium level
     let (ok, out, err) = run_cli(
@@ -269,6 +270,105 @@ fn pause_resume_abort_and_no_telemetry() {
     assert!(out.contains("aborted and cleaned up"));
     assert!(!dir.join("sessions").join(format!("{sid}.json")).exists());
     assert!(!dir.join("telemetry").join("events.jsonl").exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn encapsulation_slice_cap_finish_capsule_and_unpack() {
+    let dir = temp_data_dir("encapsulation_unpack");
+
+    // 1. Start a broad topic
+    let (ok, out, err) = run_cli(&dir, &["start", "--topic", "LLM Inference Systems"]);
+    assert!(ok, "start failed: {err}");
+    let parent_sid = extract_session_id(&out);
+
+    // 2. Reject anchoring more than 5 slices
+    let (ok, _, err) = run_cli(
+        &dir,
+        &[
+            "anchor",
+            "--level",
+            "medium",
+            "--slices",
+            "S1",
+            "S2",
+            "S3",
+            "S4",
+            "S5",
+            "S6",
+        ],
+    );
+    assert!(!ok);
+    assert!(err.contains("TOO_MANY_SLICES"));
+
+    // 3. Anchor cleanly with narrowed topic, 2 cohesive slices, and 2 sealed next-layer modules
+    let (ok, out, err) = run_cli(
+        &dir,
+        &[
+            "anchor",
+            "--level",
+            "medium",
+            "--topic",
+            "Single-GPU Inference Bottlenecks",
+            "--slices",
+            "Prefill compute-bound vs Decode bandwidth-bound",
+            "KV Cache O(n) footprint and exact-prefix constraint",
+            "--seal",
+            "Transformer Layer Math: maps input + weights to output without exposing matrix blocking",
+            "Cluster Scheduling：routes multi-turn requests and separates prefill/decode nodes",
+        ],
+    );
+    assert!(ok, "anchor failed: {err}");
+    assert!(out.contains("Topic: Single-GPU Inference Bottlenecks"));
+    assert!(out.contains("#1: Transformer Layer Math:"));
+    assert!(out.contains("#2: Cluster Scheduling："));
+
+    // 4. Complete slices -> default verify count is 2 -> pass both -> finish with summary
+    let (ok, out, err) = run_cli(&dir, &["advance", "--complete", "1", "2"]);
+    assert!(ok, "advance failed: {err}");
+    assert!(out.contains("Verification: 0/2 passed"));
+
+    let (ok, _, err) = run_cli(&dir, &["verify", "--result", "pass"]);
+    assert!(ok, "verify 1 failed: {err}");
+    let (ok, _, err) = run_cli(&dir, &["verify", "--result", "pass"]);
+    assert!(ok, "verify 2 failed: {err}");
+
+    let (ok, out, err) = run_cli(
+        &dir,
+        &[
+            "finish",
+            "--summary",
+            "Prefill is compute-bound, Decode is HBM-bandwidth-bound, and KV Cache grows O(n) with exact prefix dependency.",
+        ],
+    );
+    assert!(ok, "finish failed: {err}");
+    assert!(out.contains("SEALED MODULES (OPTIONAL NEXT-LAYER UNPACK)"));
+    assert!(out.contains(&format!("Capsule: {parent_sid}")));
+
+    // 5. `list` shows the completed capsule with 2 remaining unpackable items
+    let (ok, out, err) = run_cli(&dir, &["list"]);
+    assert!(ok, "list failed: {err}");
+    assert!(out.contains("Unpackable Capsules (1):"));
+    assert!(out.contains("[ ] #2: Cluster Scheduling："));
+
+    // 6. Unpack module #2 without specifying --from (auto-resolves latest pending capsule)
+    let (ok, out, err) = run_cli(&dir, &["unpack", "--id", "2"]);
+    assert!(ok, "unpack failed: {err}");
+    let next_sid = extract_session_id(&out);
+    assert_ne!(parent_sid, next_sid);
+    assert!(out.contains("Phase: Probe (A)"));
+    assert!(out.contains("Topic: Cluster Scheduling"));
+    assert!(out.contains(
+        "Unpacked From: Single-GPU Inference Bottlenecks — Prefill is compute-bound, Decode is HBM-bandwidth-bound, and KV Cache grows O(n) with exact prefix dependency."
+    ));
+    assert!(out.contains("Interface to Unpack: Cluster Scheduling：routes multi-turn requests and separates prefill/decode nodes"));
+
+    // 7. `list` now marks #2 as unpacked ([x]) with 1/2 remaining
+    let (ok, out, err) = run_cli(&dir, &["list"]);
+    assert!(ok, "list after unpack failed: {err}");
+    assert!(out.contains("(1/2 remaining)"));
+    assert!(out.contains("[x] #2: Cluster Scheduling："));
 
     let _ = fs::remove_dir_all(&dir);
 }

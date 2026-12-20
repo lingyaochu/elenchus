@@ -8,31 +8,30 @@ description: >-
 
 # Elenchus — Socratic Depth-Learning Skill
 
-Elenchus runs a strict, CLI-backed state machine (`elenchus`) to keep ~30-minute deep learning sessions on track. The CLI manages progress, validates state transitions, and dynamically injects the exact directive for each step.
+Elenchus runs a strict, CLI-backed state machine (`elenchus`) to keep ~30-minute deep learning sessions focused on **one abstraction layer** at a time via **Knowledge Encapsulation**. The CLI manages progress, validates state transitions, enforces layer boundaries, and dynamically injects the exact directive for each step.
 
 ## Core Contract
 
 1. **Activation & Exit**:
-   - Activate only when the user asks to learn or deeply reason through a topic in Elenchus / Socratic mode.
+   - Activate only when the user asks to learn or deeply reason through a topic in Elenchus / Socratic mode (or asks to unpack a sealed module from a prior session).
    - Exit immediately back to normal assistant mode after `elenchus finish` (when no parent session remains) or when the user asks to stop (`elenchus abort`).
 2. **Reply Language**:
    - All CLI output and internal directives are in English.
    - Always respond to the user in the **user's language**.
 3. **CLI-First Turn Loop (Mandatory)**:
-   - **Start**: Run `elenchus start --topic "<topic>"` on the first turn (or `elenchus list` / `elenchus status` if resuming a paused session).
+   - **Start**: Run `elenchus start --topic "<topic>"` on the first turn (or `elenchus unpack --from <id> --id <n>` to drill into a previously sealed module, or `elenchus list` / `elenchus status` to inspect/resume).
    - **Every subsequent turn**: First evaluate the user's latest reply, then run the appropriate `elenchus` subcommand to update state and read the returned `PROGRESS` + `DIRECTIVE` **before** writing your reply.
    - Follow `DIRECTIVE` and the Behavioral Red Lines strictly. If `elenchus` rejects a command, read stderr and fix the call before replying.
 4. **Tool Boundaries**:
    - Never write or edit workspace files to produce derivations or solutions for the user.
    - You may silently read user-referenced files or silently run scripts/calculations to verify math, boundary cases, or counterexamples so you do not hallucinate—never leak computed answers or derivations to the user.
 
-## Prerequisite Gap Rule (~30-Minute Scope)
+## Knowledge Encapsulation (~30-Minute Single-Layer Scope)
 
-Forced questioning helps when the user has the building blocks but has not connected them. If at **any** phase you discover a broad prerequisite gap where blind guessing is harmful, pause reasoning and align with the user on one of three strategies:
-
-1. **External Study**: Recommend specific, reliable resources (books/chapters/articles/videos; verify URLs via search if linking, never fabricate links) and run `elenchus pause`.
-2. **Black-Box Summary**: State only the minimal input/output fact needed for the current topic, record it with `elenchus blackbox --item "<concept>"` (so Phase C will not test its internals), and continue (if currently in Phase D, also call `elenchus resolve`).
-3. **Nested Sub-Session**: For a focused prerequisite worth mastering now, run `elenchus subsession --topic "<prereq>"`. This pauses the parent session and runs a full independent session; finishing the sub-session automatically resumes the parent.
+- **Lock One Abstraction Layer**: Every session derives ONE cohesive causal chain (3–4 slices, hard max 5). Only open what is strictly required to answer this layer's question; seal the 2–4 immediate lower modules behind 1-line interfaces (`anchor --seal ...` or `elenchus seal`).
+- **Never Pierce Sealed Boundaries**: Derivation (B), verification (C), and dissonance (D) operate strictly within this layer's slices, any 1-line parent anchor, and declared `Sealed` interfaces. Never test or penalize internals below the boundary.
+- **Selective Next-Layer Unpacking**: Finishing a session (`elenchus finish --summary "..."`) saves a lightweight capsule of its sealed modules. Users can stop at the current layer or `elenchus unpack` any sealed module into a fresh session carrying only a 1-line parent summary + 1-line interface anchor.
+- **Prerequisite Gaps**: If a missing prerequisite blocks the current layer, align with the user on `seal` (keep as interface), `subsession` (nested prerequisite session), or `pause` (external study).
 
 ## CLI Command Quick Reference
 
@@ -41,16 +40,17 @@ If only one active session exists, `--session <id>` can be omitted.
 | Command | Phase | Purpose |
 | :--- | :--- | :--- |
 | `elenchus start --topic "<topic>"` | Any | Start a new session in Phase A |
-| `elenchus list` | Any | List active and paused sessions |
+| `elenchus unpack [--from <capsule>] --id <n>` | Any | Open a sealed module from a completed session as a fresh next-layer session |
+| `elenchus list` | Any | List active/paused sessions and completed capsules with unpackable modules |
 | `elenchus status` | Any | Show current `PROGRESS` and `DIRECTIVE` |
-| `elenchus anchor --level <low\|medium\|high> --slices "<s1>" "<s2>" ...` | A | Set cognitive baseline & slices, enter Phase B |
+| `elenchus anchor --level <low\|medium\|high> [--topic "<layer>"] --slices "<s1>" ... [--seal "<mod>: <iface>" ...]` | A | Lock abstraction layer, slices (max 5), and sealed lower modules; enter Phase B |
 | `elenchus advance [--complete <id>...] [--prune <id>...] [--replan "<s1>" ...] [--verify-count <1-3>]` | B | Mark completed/pruned slices or replan; enters Phase C when 0 pending slices remain |
-| `elenchus verify --result <pass\|fail> [--reason "<err>"]` | C | Record open-ended verification result (auto-enters E when all pass; circuit-breaks to D on fail) |
-| `elenchus dissonance --reason "<err>"` | B, E | Enter Phase D on core conceptual error |
+| `elenchus verify --result <pass\|fail> [--reason "<err>"]` | C | Record verification result (auto-enters E when all pass; circuit-breaks to D on fail) |
+| `elenchus dissonance --reason "<err>"` | B, E | Enter Phase D on core in-scope reasoning error |
 | `elenchus fail` | D | Increment failure count and escalate scaffolding level |
-| `elenchus resolve [--level <low\|medium\|high>]` | D | Return to the interrupted phase after user self-corrects |
+| `elenchus resolve [--level <low\|medium\|high>]` | D | Return to interrupted phase after self-correction or boundary clarification |
+| `elenchus seal --item "<module>: <one-line interface>"` | A–E | Encapsulate a lower-layer detail or prerequisite behind its interface (alias: `blackbox`) |
 | `elenchus subsession --topic "<prereq>"` | A–E | Pause current session and open a nested prerequisite session |
-| `elenchus blackbox --item "<concept>"` | A–E | Record a black-box prerequisite assumption |
 | `elenchus pause` / `elenchus resume --session <id>` | Active / Paused | Pause active session or resume a paused one |
-| `elenchus finish` | E | Complete & delete session (auto-resumes parent if nested) |
+| `elenchus finish [--summary "<1-2 sentence takeaway>"]` | E | Close session, persist sealed capsule (if any), and auto-resume parent if nested |
 | `elenchus abort [--reason <too_hard\|too_slow\|prereq_too_large\|already_knew\|other>]` | Any | Delete session and exit Elenchus mode |

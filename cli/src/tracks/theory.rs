@@ -7,6 +7,8 @@ use crate::error::ElenchusError;
 use crate::prompt_loader::PromptKey;
 use crate::util::{rand_u64, shuffle};
 
+pub const MAX_SLICES: usize = 5;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
@@ -256,20 +258,20 @@ impl TheoryState {
 
     pub fn allowed_commands(&self) -> Vec<&'static str> {
         match self.phase {
-            Phase::Probe => vec!["anchor", "subsession", "blackbox", "pause", "abort", "status"],
+            Phase::Probe => vec!["anchor", "seal", "subsession", "pause", "abort", "status"],
             Phase::Guide => vec![
                 "advance",
                 "dissonance",
+                "seal",
                 "subsession",
-                "blackbox",
                 "pause",
                 "abort",
                 "status",
             ],
             Phase::Verify => vec![
                 "verify",
+                "seal",
                 "subsession",
-                "blackbox",
                 "pause",
                 "abort",
                 "status",
@@ -277,8 +279,8 @@ impl TheoryState {
             Phase::Dissonance => vec![
                 "fail",
                 "resolve",
+                "seal",
                 "subsession",
-                "blackbox",
                 "pause",
                 "abort",
                 "status",
@@ -286,8 +288,8 @@ impl TheoryState {
             Phase::Consolidate => vec![
                 "finish",
                 "dissonance",
+                "seal",
                 "subsession",
-                "blackbox",
                 "pause",
                 "abort",
                 "status",
@@ -321,6 +323,12 @@ impl TheoryState {
             .collect();
         if cleaned.is_empty() {
             return Err(ElenchusError::EmptySlices);
+        }
+        if cleaned.len() > MAX_SLICES {
+            return Err(ElenchusError::TooManySlices {
+                count: cleaned.len(),
+                max: MAX_SLICES,
+            });
         }
 
         self.cognitive_level = level;
@@ -382,6 +390,17 @@ impl TheoryState {
                 .collect();
             if cleaned.is_empty() {
                 return Err(ElenchusError::EmptySlices);
+            }
+            let settled_count = self
+                .slices
+                .iter()
+                .filter(|s| s.status != SliceStatus::Pending)
+                .count();
+            if settled_count + cleaned.len() > MAX_SLICES {
+                return Err(ElenchusError::TooManySlices {
+                    count: settled_count + cleaned.len(),
+                    max: MAX_SLICES,
+                });
             }
             Some(cleaned)
         } else {
@@ -452,7 +471,7 @@ impl TheoryState {
             .filter(|s| s.status == SliceStatus::Pending)
             .count();
         if pending_left == 0 {
-            let target = verify_count.unwrap_or(if self.slices.len() <= 2 { 2 } else { 3 });
+            let target = verify_count.unwrap_or(2);
             self.verify = VerifyProgress::generate(target)?;
             self.phase = Phase::Verify;
         }
@@ -629,10 +648,16 @@ impl TheoryState {
                     .current_slot_index()
                     .and_then(|i| self.verify.slots.get(i).map(|s| (i, s)))
             {
+                let attempt_note = if slot.attempts > 0 {
+                    format!(", prior fails: {}", slot.attempts)
+                } else {
+                    String::new()
+                };
                 lines.push(format!(
-                    "Current Verify Slot ({}/{}): {}",
+                    "Current Verify Slot ({}/{}{}): {}",
                     idx + 1,
                     self.verify.target,
+                    attempt_note,
                     slot.kind
                 ));
             }

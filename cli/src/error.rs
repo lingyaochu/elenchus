@@ -36,6 +36,18 @@ pub enum ElenchusError {
     #[error("`anchor` requires at least one non-empty learning slice via `--slices`.")]
     EmptySlices,
 
+    #[error("Too many slices ({count}; max {max}). Lock this session to one abstraction layer (3-4 cohesive slices) and encapsulate lower-level details with `--seal`.")]
+    TooManySlices { count: usize, max: usize },
+
+    #[error("No completed session with sealed modules found to unpack. Run `elenchus list` to inspect available capsules.")]
+    NoCapsuleFound,
+
+    #[error("Completed capsule `{id}` not found. Run `elenchus list` to inspect available capsules.")]
+    CapsuleNotFound { id: String },
+
+    #[error("Sealed item #{id} does not exist in capsule `{capsule_id}`.")]
+    InvalidSealedItemId { capsule_id: String, id: u32 },
+
     #[error("`advance` requires at least one of `--complete`, `--prune`, or `--replan`.")]
     EmptyAdvance,
 
@@ -77,6 +89,10 @@ impl ElenchusError {
             Self::InvalidPhase { .. } => "INVALID_PHASE",
             Self::UseVerifyFailInVerifyPhase => "USE_VERIFY_FAIL",
             Self::EmptySlices => "EMPTY_SLICES",
+            Self::TooManySlices { .. } => "TOO_MANY_SLICES",
+            Self::NoCapsuleFound => "NO_CAPSULE_FOUND",
+            Self::CapsuleNotFound { .. } => "CAPSULE_NOT_FOUND",
+            Self::InvalidSealedItemId { .. } => "INVALID_SEALED_ITEM_ID",
             Self::EmptyAdvance => "EMPTY_ADVANCE",
             Self::InvalidSliceId { .. } => "INVALID_SLICE_ID",
             Self::SliceAlreadySettled { .. } => "SLICE_ALREADY_SETTLED",

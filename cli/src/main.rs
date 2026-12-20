@@ -5,7 +5,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::{PromptKey, PromptLoader};
-use elenchus::session::{resolve_data_dir, Session, SessionStatus, SessionStore};
+use elenchus::session::{
+    extract_module_topic, resolve_data_dir, ParentContext, Session, SessionStatus, SessionStore,
+};
 use elenchus::telemetry::{AbortReason, Telemetry};
 use elenchus::tracks::theory::CognitiveLevel;
 use elenchus::tracks::TrackKind;
@@ -58,12 +60,18 @@ enum Command {
     Status,
     /// List all active and paused sessions
     List,
-    /// Phase A -> B: set cognitive level baseline and ordered learning slices
+    /// Phase A -> B: set cognitive level, cohesive slices (1..=5), and sealed lower-layer interfaces
     Anchor {
         #[arg(long, value_enum)]
         level: CognitiveLevel,
+        /// Optional refined topic locked to the current abstraction layer
+        #[arg(long)]
+        topic: Option<String>,
         #[arg(long, num_args = 1.., required = true)]
         slices: Vec<String>,
+        /// Encapsulated lower-layer modules (name + one-line interface; 2-4 immediate next-layer items)
+        #[arg(long, num_args = 1..)]
+        seal: Vec<String>,
     },
     /// Phase B: mark completed/pruned slices, optionally replan, and enter Phase C when done
     Advance {
@@ -104,17 +112,34 @@ enum Command {
         #[arg(long, value_enum, default_value_t = TrackKind::Theory)]
         track: TrackKind,
     },
-    /// Any phase: record a prerequisite agreed to be treated as a black box
-    Blackbox {
+    /// Any phase: encapsulate a lower-layer detail or prerequisite as an interface-only boundary
+    #[command(alias = "blackbox")]
+    Seal {
         #[arg(long)]
         item: String,
+    },
+    /// Open a sealed module from a finished session as a focused next-layer session
+    Unpack {
+        /// Completed capsule ID (defaults to the most recent capsule with un-unpacked items)
+        #[arg(long)]
+        from: Option<String>,
+        /// Sealed item number (#id) to unpack
+        #[arg(long)]
+        id: u32,
+        /// Learning track (defaults to theory)
+        #[arg(long, value_enum, default_value_t = TrackKind::Theory)]
+        track: TrackKind,
     },
     /// Pause the current active session (e.g. for external self-study)
     Pause,
     /// Resume a paused session
     Resume,
-    /// Phase E -> Finished: close and delete session (auto-resumes parent if nested)
-    Finish,
+    /// Phase E -> Finished: close session and save sealed modules for optional later unpacking
+    Finish {
+        /// Concise 1-2 sentence core takeaway carried as parent context if the user later unpacks a sealed module
+        #[arg(long)]
+        summary: Option<String>,
+    },
     /// Abort and delete the session immediately
     Abort {
         #[arg(long, value_enum)]
@@ -135,10 +160,11 @@ impl Command {
             Self::Fail => "fail",
             Self::Resolve { .. } => "resolve",
             Self::Subsession { .. } => "subsession",
-            Self::Blackbox { .. } => "blackbox",
+            Self::Seal { .. } => "seal",
+            Self::Unpack { .. } => "unpack",
             Self::Pause => "pause",
             Self::Resume => "resume",
-            Self::Finish => "finish",
+            Self::Finish { .. } => "finish",
             Self::Abort { .. } => "abort",
         }
     }
@@ -199,7 +225,7 @@ fn run(
 
     match &cli.command {
         Command::Start { topic, track } => {
-            let session = store.create_session(topic.clone(), *track, None)?;
+            let session = store.create_session(topic.clone(), *track, None, None)?;
             telemetry.record_transition(
                 &session,
                 "start",
@@ -234,6 +260,30 @@ fn run(
                     );
                 }
             }
+
+            let capsules: Vec<_> = store
+                .list_capsules()?
+                .into_iter()
+                .filter(|c| c.pending_count() > 0)
+                .take(5)
+                .collect();
+            if !capsules.is_empty() {
+                println!();
+                println!("Unpackable Capsules ({}):", capsules.len());
+                for c in capsules {
+                    println!(
+                        "  {} topic=\"{}\" ({}/{} remaining)",
+                        c.id,
+                        c.topic,
+                        c.pending_count(),
+                        c.items.len()
+                    );
+                    for item in &c.items {
+                        let mark = if item.unpacked { "[x]" } else { "[ ]" };
+                        println!("    {} #{}: {}", mark, item.id, item.item);
+                    }
+                }
+            }
         }
 
         Command::Status => {
@@ -244,12 +294,23 @@ fn run(
             print_session_turn(&session, prompts, true);
         }
 
-        Command::Anchor { level, slices } => {
+        Command::Anchor {
+            level,
+            topic,
+            slices,
+            seal,
+        } => {
             let mut session = store.resolve(explicit_id, false)?;
             err_ctx.session_id = Some(session.id.clone());
             let from_phase = session.data.phase_machine_name();
             err_ctx.current_phase = Some(from_phase.to_string());
 
+            if let Some(refined) = topic {
+                session.set_topic(refined.clone())?;
+            }
+            for item in seal {
+                session.add_sealed(item.clone())?;
+            }
             session.data.as_theory_mut().anchor(*level, slices.clone())?;
             let elapsed = session.touch();
             store.save(&session)?;
@@ -378,7 +439,7 @@ fn run(
 
             // Validate child topic before pausing parent.
             let child =
-                store.create_session(topic.clone(), *track, Some(parent.id.clone()))?;
+                store.create_session(topic.clone(), *track, Some(parent.id.clone()), None)?;
             let elapsed = parent.touch();
             parent.status = SessionStatus::Paused;
             parent.subsession_count += 1;
@@ -401,17 +462,49 @@ fn run(
             print_session_turn(&child, prompts, true);
         }
 
-        Command::Blackbox { item } => {
+        Command::Seal { item } => {
             let mut session = store.resolve(explicit_id, false)?;
             err_ctx.session_id = Some(session.id.clone());
             let phase = session.data.phase_machine_name();
             err_ctx.current_phase = Some(phase.to_string());
 
-            session.add_blackbox(item.clone())?;
+            session.add_sealed(item.clone())?;
             let elapsed = session.touch();
             store.save(&session)?;
-            telemetry.record_transition(&session, "blackbox", phase, phase, elapsed);
+            telemetry.record_transition(&session, "seal", phase, phase, elapsed);
             print_session_turn(&session, prompts, false);
+        }
+
+        Command::Unpack { from, id, track } => {
+            let mut capsule = store.resolve_capsule(from.as_deref())?;
+            let target = capsule
+                .items
+                .iter_mut()
+                .find(|i| i.id == *id)
+                .ok_or_else(|| ElenchusError::InvalidSealedItemId {
+                    capsule_id: capsule.id.clone(),
+                    id: *id,
+                })?;
+            let interface = target.item.clone();
+            let topic = extract_module_topic(&interface);
+            target.unpacked = true;
+
+            let parent_ctx = ParentContext {
+                from_session_id: capsule.id.clone(),
+                from_topic: capsule.topic.clone(),
+                from_summary: capsule.summary.clone(),
+                interface,
+            };
+            let session = store.create_session(topic, *track, None, Some(parent_ctx))?;
+            store.save_capsule(&capsule)?;
+            telemetry.record_transition(
+                &session,
+                "unpack",
+                "none",
+                session.data.phase_machine_name(),
+                0,
+            );
+            print_session_turn(&session, prompts, true);
         }
 
         Command::Pause => {
@@ -447,7 +540,7 @@ fn run(
             print_session_turn(&session, prompts, true);
         }
 
-        Command::Finish => {
+        Command::Finish { summary } => {
             let mut session = store.resolve(explicit_id, false)?;
             err_ctx.session_id = Some(session.id.clone());
             let from_phase = session.data.phase_machine_name();
@@ -457,6 +550,18 @@ fn run(
             let elapsed = session.touch();
             telemetry.record_transition(&session, "finish", from_phase, "finished", elapsed);
             telemetry.record_summary(&session, "finished", None, None);
+
+            let saved_capsule = if session.parent_id.is_none() {
+                if let Some(capsule) = session.into_capsule(summary.clone()) {
+                    store.save_capsule(&capsule)?;
+                    Some(capsule)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
             store.delete(&session.id)?;
 
             println!("=== SESSION FINISHED ===");
@@ -464,6 +569,18 @@ fn run(
                 "Session `{}` (topic: \"{}\") completed and cleaned up.",
                 session.id, session.topic
             );
+            if let Some(capsule) = &saved_capsule {
+                println!();
+                println!("=== SEALED MODULES (OPTIONAL NEXT-LAYER UNPACK) ===");
+                println!("Capsule: {}", capsule.id);
+                for item in &capsule.items {
+                    println!("  #{}: {}", item.id, item.item);
+                }
+                println!(
+                    "To drill into any module later: `elenchus unpack --from {} --id <n>`",
+                    capsule.id
+                );
+            }
             println!();
             println!("=== DIRECTIVE ===");
             println!("{}", prompts.render_directive(PromptKey::TheoryFinished, false));

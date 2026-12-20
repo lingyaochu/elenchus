@@ -210,7 +210,7 @@ impl Telemetry {
             dissonance_from_e: theory.metrics.dissonance_from_e,
             max_dissonance_fail_count: theory.metrics.max_dissonance_fail_count,
             subsession_count: session.subsession_count,
-            blackbox_count: session.blackbox_count,
+            blackbox_count: session.sealed_count,
             pause_count: session.pause_count,
         };
         self.append_json(&evt);

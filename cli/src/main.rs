@@ -58,7 +58,7 @@ enum Command {
     },
     /// Show current session progress and active directive
     Status,
-    /// List all active/paused sessions and pending unpackable capsules
+    /// List all active/paused sessions and pending unpackable sealed modules
     List,
     /// List completed sessions (newest first) with optional keyword filter
     History {
@@ -130,17 +130,16 @@ enum Command {
         track: TrackKind,
     },
     /// Any phase: encapsulate a lower-layer detail or prerequisite as an interface-only boundary
-    #[command(alias = "blackbox")]
     Seal {
         #[arg(long)]
         item: String,
     },
-    /// Open a sealed module from a finished session as a focused next-layer session
+    /// Open a sealed module from a completed session as a focused next-layer session
     Unpack {
-        /// Completed capsule ID (defaults to the most recent capsule with un-unpacked items)
+        /// Completed session ID (defaults to the most recent completed session with pending sealed modules)
         #[arg(long)]
         from: Option<String>,
-        /// Sealed item number (#id) to unpack
+        /// Sealed module number (#id) to unpack
         #[arg(long)]
         id: u32,
         /// Learning track (defaults to theory)
@@ -151,7 +150,7 @@ enum Command {
     Pause,
     /// Resume a paused session
     Resume,
-    /// Phase E -> Finished: close session, persist summary/capsule to history, and auto-resume parent if nested
+    /// Phase E -> Finished: close session, archive summary to history, and auto-resume parent if nested
     Finish {
         /// Concise 1-2 sentence core takeaway saved to completed history (required)
         #[arg(long)]
@@ -280,40 +279,40 @@ fn run(
                 }
             }
 
-            let all_capsules = store.list_capsules()?;
-            let capsules: Vec<_> = all_capsules
+            let all_completed = store.list_completed()?;
+            let unpackable: Vec<_> = all_completed
                 .iter()
                 .filter(|c| c.pending_count() > 0)
                 .take(5)
                 .collect();
-            if !capsules.is_empty() {
+            if !unpackable.is_empty() {
                 println!();
-                println!("Unpackable Capsules ({}):", capsules.len());
-                for c in capsules {
+                println!("Unpackable Sealed Modules ({}):", unpackable.len());
+                for c in unpackable {
                     println!(
                         "  {} topic=\"{}\" ({}/{} remaining)",
                         c.id,
                         c.topic,
                         c.pending_count(),
-                        c.items.len()
+                        c.sealed.len()
                     );
-                    for item in &c.items {
+                    for item in &c.sealed {
                         let mark = if item.unpacked { "[x]" } else { "[ ]" };
                         println!("    {} #{}: {}", mark, item.id, item.item);
                     }
                 }
             }
-            if !all_capsules.is_empty() {
+            if !all_completed.is_empty() {
                 println!();
                 println!(
                     "Completed History: {} session(s) (run `elenchus history` to browse, `elenchus show <id>` for summary).",
-                    all_capsules.len()
+                    all_completed.len()
                 );
             }
         }
 
         Command::History { limit, all, query } => {
-            let all_completed = store.list_capsules()?;
+            let all_completed = store.list_completed()?;
             if all_completed.is_empty() {
                 println!("No completed sessions.");
                 return Ok(());
@@ -378,8 +377,8 @@ fn run(
                 if !c.slices.is_empty() {
                     meta.push(format!("slices={}", c.slices.len()));
                 }
-                if !c.items.is_empty() {
-                    meta.push(format!("sealed={}/{}", c.pending_count(), c.items.len()));
+                if !c.sealed.is_empty() {
+                    meta.push(format!("sealed={}/{}", c.pending_count(), c.sealed.len()));
                 }
                 if !c.misconceptions.is_empty() {
                     meta.push(format!("misconceptions={}", c.misconceptions.len()));
@@ -394,9 +393,7 @@ fn run(
                     "  {} [{}] topic=\"{}\"{}{}",
                     c.id, c.completed_at, c.topic, relation, meta_str
                 );
-                if let Some(summary) = &c.summary {
-                    println!("    summary: {}", summary);
-                }
+                println!("    summary: {}", c.summary);
             }
             println!();
             println!("Inspect full details with: `elenchus show <id>`");
@@ -404,7 +401,7 @@ fn run(
 
         Command::Show { id } => {
             let target_id = id.as_deref().or(explicit_id);
-            let all_completed = store.list_capsules()?;
+            let all_completed = store.list_completed()?;
 
             if let Some(tid) = target_id {
                 err_ctx.session_id = Some(tid.to_string());
@@ -615,13 +612,13 @@ fn run(
         }
 
         Command::Unpack { from, id, track } => {
-            let mut capsule = store.resolve_capsule(from.as_deref())?;
-            let target = capsule
-                .items
+            let mut completed = store.resolve_unpackable(from.as_deref())?;
+            let target = completed
+                .sealed
                 .iter_mut()
                 .find(|i| i.id == *id)
                 .ok_or_else(|| ElenchusError::InvalidSealedItemId {
-                    capsule_id: capsule.id.clone(),
+                    session_id: completed.id.clone(),
                     id: *id,
                 })?;
             let interface = target.item.clone();
@@ -629,13 +626,13 @@ fn run(
             target.unpacked = true;
 
             let parent_ctx = ParentContext {
-                from_session_id: capsule.id.clone(),
-                from_topic: capsule.topic.clone(),
-                from_summary: capsule.summary.clone(),
+                from_session_id: completed.id.clone(),
+                from_topic: completed.topic.clone(),
+                from_summary: completed.summary.clone(),
                 interface,
             };
             let session = store.create_session(topic, *track, None, Some(parent_ctx))?;
-            store.save_capsule(&capsule)?;
+            store.save_completed(&completed)?;
             telemetry.record_transition(
                 &session,
                 "unpack",
@@ -686,9 +683,9 @@ fn run(
             err_ctx.current_phase = Some(from_phase.to_string());
 
             session.data.as_theory_mut().finish()?;
-            let record = session.into_capsule(summary.clone())?;
+            let record = session.into_completed(summary.clone())?;
             let elapsed = session.touch();
-            store.save_capsule(&record)?;
+            store.save_completed(&record)?;
             telemetry.record_transition(&session, "finish", from_phase, "finished", elapsed);
             telemetry.record_summary(&session, "finished", None, None);
             store.delete(&session.id)?;
@@ -698,11 +695,11 @@ fn run(
                 "Session `{}` (topic: \"{}\") completed and archived to history.",
                 session.id, session.topic
             );
-            if session.parent_id.is_none() && !record.items.is_empty() {
+            if session.parent_id.is_none() && !record.sealed.is_empty() {
                 println!();
                 println!("=== SEALED MODULES (OPTIONAL NEXT-LAYER UNPACK) ===");
-                println!("Capsule: {}", record.id);
-                for item in &record.items {
+                println!("Session: {}", record.id);
+                for item in &record.sealed {
                     println!("  #{}: {}", item.id, item.item);
                 }
                 println!(

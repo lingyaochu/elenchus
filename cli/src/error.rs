@@ -42,14 +42,14 @@ pub enum ElenchusError {
     #[error("No completed sessions found. Complete a session with `elenchus finish --summary \"...\"` first.")]
     NoCompletedSession,
 
-    #[error("No completed session with sealed modules found to unpack. Run `elenchus list` to inspect available capsules.")]
-    NoCapsuleFound,
+    #[error("Completed session `{id}` not found. Run `elenchus history` to inspect completed sessions.")]
+    CompletedSessionNotFound { id: String },
 
-    #[error("Completed capsule `{id}` not found. Run `elenchus list` or `elenchus history` to inspect completed sessions.")]
-    CapsuleNotFound { id: String },
+    #[error("No completed session with pending sealed modules found to unpack. Run `elenchus list` or `elenchus history` to inspect completed sessions.")]
+    NoUnpackableSession,
 
-    #[error("Sealed item #{id} does not exist in capsule `{capsule_id}`.")]
-    InvalidSealedItemId { capsule_id: String, id: u32 },
+    #[error("Sealed module #{id} does not exist in completed session `{session_id}`.")]
+    InvalidSealedItemId { session_id: String, id: u32 },
 
     #[error("`advance` requires at least one of `--complete`, `--prune`, or `--replan`.")]
     EmptyAdvance,
@@ -94,8 +94,8 @@ impl ElenchusError {
             Self::EmptySlices => "EMPTY_SLICES",
             Self::TooManySlices { .. } => "TOO_MANY_SLICES",
             Self::NoCompletedSession => "NO_COMPLETED_SESSION",
-            Self::NoCapsuleFound => "NO_CAPSULE_FOUND",
-            Self::CapsuleNotFound { .. } => "CAPSULE_NOT_FOUND",
+            Self::CompletedSessionNotFound { .. } => "COMPLETED_SESSION_NOT_FOUND",
+            Self::NoUnpackableSession => "NO_UNPACKABLE_SESSION",
             Self::InvalidSealedItemId { .. } => "INVALID_SEALED_ITEM_ID",
             Self::EmptyAdvance => "EMPTY_ADVANCE",
             Self::InvalidSliceId { .. } => "INVALID_SLICE_ID",

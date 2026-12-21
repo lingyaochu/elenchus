@@ -29,8 +29,7 @@ impl fmt::Display for SessionStatus {
 pub struct ParentContext {
     pub from_session_id: String,
     pub from_topic: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from_summary: Option<String>,
+    pub from_summary: String,
     pub interface: String,
 }
 
@@ -42,20 +41,13 @@ pub struct SealedItem {
     pub unpacked: bool,
 }
 
-fn default_track() -> TrackKind {
-    TrackKind::Theory
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Capsule {
+pub struct CompletedSession {
     pub id: String,
     pub topic: String,
-    #[serde(default = "default_track")]
     pub track: TrackKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub final_level: Option<CognitiveLevel>,
+    pub summary: String,
+    pub final_level: CognitiveLevel,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slices: Vec<Slice>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -64,15 +56,16 @@ pub struct Capsule {
     pub parent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unpacked_from: Option<ParentContext>,
+    pub duration_sec: u64,
     pub completed_at: String,
     pub completed_at_unix: u64,
-    #[serde(default)]
-    pub items: Vec<SealedItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sealed: Vec<SealedItem>,
 }
 
-impl Capsule {
+impl CompletedSession {
     pub fn pending_count(&self) -> usize {
-        self.items.iter().filter(|i| !i.unpacked).count()
+        self.sealed.iter().filter(|i| !i.unpacked).count()
     }
 
     pub fn matches_query(&self, query: &str) -> bool {
@@ -89,15 +82,13 @@ impl Capsule {
         haystack.push_str(&self.id.to_lowercase());
         haystack.push(' ');
         haystack.push_str(&self.topic.to_lowercase());
-        if let Some(summary) = &self.summary {
-            haystack.push(' ');
-            haystack.push_str(&summary.to_lowercase());
-        }
+        haystack.push(' ');
+        haystack.push_str(&self.summary.to_lowercase());
         for slice in &self.slices {
             haystack.push(' ');
             haystack.push_str(&slice.title.to_lowercase());
         }
-        for item in &self.items {
+        for item in &self.sealed {
             haystack.push(' ');
             haystack.push_str(&item.item.to_lowercase());
         }
@@ -115,26 +106,22 @@ impl Capsule {
         terms.iter().all(|term| haystack.contains(term))
     }
 
-    pub fn format_detail(&self, all_completed: &[Capsule]) -> String {
+    pub fn format_detail(&self, all_completed: &[CompletedSession]) -> String {
         let mut lines = Vec::new();
         lines.push("=== COMPLETED SESSION ===".to_string());
-        if let Some(level) = self.final_level {
-            lines.push(format!(
-                "Session: {} (track: {}, final_level: {})",
-                self.id, self.track, level
-            ));
-        } else {
-            lines.push(format!("Session: {} (track: {})", self.id, self.track));
-        }
+        lines.push(format!(
+            "Session: {} (track: {}, final_level: {}, duration: {})",
+            self.id,
+            self.track,
+            self.final_level,
+            format_duration(self.duration_sec)
+        ));
         lines.push(format!("Topic: {}", self.topic));
         lines.push(format!("Completed: {}", self.completed_at));
 
         if let Some(pid) = &self.parent_id {
             if let Some(parent) = all_completed.iter().find(|c| c.id == *pid) {
-                lines.push(format!(
-                    "Parent Session: {} (\"{}\")",
-                    pid, parent.topic
-                ));
+                lines.push(format!("Parent Session: {} (\"{}\")", pid, parent.topic));
             } else {
                 lines.push(format!("Parent Session: {}", pid));
             }
@@ -146,10 +133,7 @@ impl Capsule {
             ));
         }
 
-        match &self.summary {
-            Some(s) => lines.push(format!("Summary: {}", s)),
-            None => lines.push("Summary: (none)".to_string()),
-        }
+        lines.push(format!("Summary: {}", self.summary));
 
         if !self.slices.is_empty() {
             let completed = self
@@ -181,13 +165,13 @@ impl Capsule {
             }
         }
 
-        if !self.items.is_empty() {
+        if !self.sealed.is_empty() {
             lines.push(format!(
                 "Sealed Modules ({}/{} remaining):",
                 self.pending_count(),
-                self.items.len()
+                self.sealed.len()
             ));
-            for item in &self.items {
+            for item in &self.sealed {
                 let mark = if item.unpacked { "[x]" } else { "[ ]" };
                 lines.push(format!("  {} #{}: {}", mark, item.id, item.item));
             }
@@ -203,7 +187,7 @@ impl Capsule {
             }
         }
 
-        let subsessions: Vec<&Capsule> = all_completed
+        let subsessions: Vec<&CompletedSession> = all_completed
             .iter()
             .filter(|c| c.parent_id.as_deref() == Some(self.id.as_str()))
             .collect();
@@ -214,7 +198,7 @@ impl Capsule {
             }
         }
 
-        let unpacked_children: Vec<&Capsule> = all_completed
+        let unpacked_children: Vec<&CompletedSession> = all_completed
             .iter()
             .filter(|c| {
                 c.unpacked_from
@@ -234,6 +218,28 @@ impl Capsule {
     }
 }
 
+fn format_duration(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        let m = secs / 60;
+        let s = secs % 60;
+        if s == 0 {
+            format!("{m}m")
+        } else {
+            format!("{m}m {s}s")
+        }
+    } else {
+        let h = secs / 3600;
+        let m = (secs % 3600) / 60;
+        if m == 0 {
+            format!("{h}h")
+        } else {
+            format!("{h}h {m}m")
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
@@ -242,7 +248,7 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_context: Option<ParentContext>,
     pub topic: String,
-    #[serde(default, alias = "blackboxes")]
+    #[serde(default)]
     pub sealed: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -250,7 +256,7 @@ pub struct Session {
     pub updated_at_unix: u64,
     #[serde(default)]
     pub subsession_count: u32,
-    #[serde(default, alias = "blackbox_count")]
+    #[serde(default)]
     pub sealed_count: u32,
     #[serde(default)]
     pub pause_count: u32,
@@ -322,13 +328,13 @@ impl Session {
         Ok(())
     }
 
-    pub fn into_capsule(&self, summary: String) -> Result<Capsule, ElenchusError> {
+    pub fn into_completed(&self, summary: String) -> Result<CompletedSession, ElenchusError> {
         let cleaned_summary = summary.trim().to_string();
         if cleaned_summary.is_empty() {
             return Err(ElenchusError::EmptyField { field: "summary" });
         }
         let now = now_unix_secs();
-        let items = self
+        let sealed = self
             .sealed
             .iter()
             .enumerate()
@@ -339,19 +345,20 @@ impl Session {
             })
             .collect();
         let theory = self.data.as_theory();
-        Ok(Capsule {
+        Ok(CompletedSession {
             id: self.id.clone(),
             topic: self.topic.clone(),
             track: self.data.kind(),
-            summary: Some(cleaned_summary),
-            final_level: Some(theory.cognitive_level),
+            summary: cleaned_summary,
+            final_level: theory.cognitive_level,
             slices: theory.slices.clone(),
             misconceptions: theory.misconceptions.clone(),
             parent_id: self.parent_id.clone(),
             unpacked_from: self.parent_context.clone(),
+            duration_sec: self.total_duration_sec(),
             completed_at: format_utc_iso8601(now),
             completed_at_unix: now,
-            items,
+            sealed,
         })
     }
 
@@ -365,18 +372,17 @@ impl Session {
             self.data.kind()
         ));
         if let Some(pid) = &self.parent_id {
-            lines.push(format!("Parent Session: {} (paused until this subsession finishes)", pid));
+            lines.push(format!(
+                "Parent Session: {} (paused until this subsession finishes)",
+                pid
+            ));
         }
         lines.push(format!("Topic: {}", self.topic));
         if let Some(ctx) = &self.parent_context {
-            if let Some(summary) = &ctx.from_summary {
-                lines.push(format!(
-                    "Unpacked From: {} — {}",
-                    ctx.from_topic, summary
-                ));
-            } else {
-                lines.push(format!("Unpacked From: {}", ctx.from_topic));
-            }
+            lines.push(format!(
+                "Unpacked From: {} — {}",
+                ctx.from_topic, ctx.from_summary
+            ));
             lines.push(format!("Interface to Unpack: {}", ctx.interface));
         }
         if !self.sealed.is_empty() {
@@ -425,14 +431,14 @@ pub fn resolve_data_dir(explicit: Option<PathBuf>) -> PathBuf {
 #[derive(Debug, Clone)]
 pub struct SessionStore {
     sessions_dir: PathBuf,
-    capsules_dir: PathBuf,
+    history_dir: PathBuf,
 }
 
 impl SessionStore {
     pub fn new(data_dir: &Path) -> Self {
         Self {
             sessions_dir: data_dir.join("sessions"),
-            capsules_dir: data_dir.join("capsules"),
+            history_dir: data_dir.join("history"),
         }
     }
 
@@ -440,8 +446,8 @@ impl SessionStore {
         self.sessions_dir.join(format!("{id}.json"))
     }
 
-    fn capsule_path_for(&self, id: &str) -> PathBuf {
-        self.capsules_dir.join(format!("{id}.json"))
+    fn history_path_for(&self, id: &str) -> PathBuf {
+        self.history_dir.join(format!("{id}.json"))
     }
 
     pub fn ensure_dir(&self) -> Result<(), ElenchusError> {
@@ -449,32 +455,32 @@ impl SessionStore {
         Ok(())
     }
 
-    pub fn save_capsule(&self, capsule: &Capsule) -> Result<(), ElenchusError> {
-        fs::create_dir_all(&self.capsules_dir)?;
-        let path = self.capsule_path_for(&capsule.id);
-        let tmp = self.capsules_dir.join(format!(".{}.json.tmp", capsule.id));
-        let json = serde_json::to_string_pretty(capsule)?;
+    pub fn save_completed(&self, record: &CompletedSession) -> Result<(), ElenchusError> {
+        fs::create_dir_all(&self.history_dir)?;
+        let path = self.history_path_for(&record.id);
+        let tmp = self.history_dir.join(format!(".{}.json.tmp", record.id));
+        let json = serde_json::to_string_pretty(record)?;
         fs::write(&tmp, json)?;
         fs::rename(&tmp, &path)?;
         Ok(())
     }
 
-    pub fn load_capsule(&self, id: &str) -> Result<Capsule, ElenchusError> {
-        let path = self.capsule_path_for(id);
+    pub fn load_completed(&self, id: &str) -> Result<CompletedSession, ElenchusError> {
+        let path = self.history_path_for(id);
         if !path.exists() {
-            return Err(ElenchusError::CapsuleNotFound { id: id.to_string() });
+            return Err(ElenchusError::CompletedSessionNotFound { id: id.to_string() });
         }
         let raw = fs::read_to_string(&path)?;
-        let capsule: Capsule = serde_json::from_str(&raw)?;
-        Ok(capsule)
+        let record: CompletedSession = serde_json::from_str(&raw)?;
+        Ok(record)
     }
 
-    pub fn list_capsules(&self) -> Result<Vec<Capsule>, ElenchusError> {
-        if !self.capsules_dir.exists() {
+    pub fn list_completed(&self) -> Result<Vec<CompletedSession>, ElenchusError> {
+        if !self.history_dir.exists() {
             return Ok(Vec::new());
         }
-        let mut capsules = Vec::new();
-        for entry in fs::read_dir(&self.capsules_dir)? {
+        let mut records = Vec::new();
+        for entry in fs::read_dir(&self.history_dir)? {
             let entry = entry?;
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
@@ -489,28 +495,31 @@ impl SessionStore {
                 continue;
             }
             if let Ok(raw) = fs::read_to_string(&path)
-                && let Ok(capsule) = serde_json::from_str::<Capsule>(&raw)
+                && let Ok(record) = serde_json::from_str::<CompletedSession>(&raw)
             {
-                capsules.push(capsule);
+                records.push(record);
             }
         }
-        capsules.sort_by(|a, b| {
+        records.sort_by(|a, b| {
             b.completed_at_unix
                 .cmp(&a.completed_at_unix)
                 .then_with(|| a.id.cmp(&b.id))
         });
-        Ok(capsules)
+        Ok(records)
     }
 
-    pub fn resolve_capsule(&self, explicit_id: Option<&str>) -> Result<Capsule, ElenchusError> {
+    pub fn resolve_unpackable(
+        &self,
+        explicit_id: Option<&str>,
+    ) -> Result<CompletedSession, ElenchusError> {
         if let Some(id) = explicit_id {
-            return self.load_capsule(id);
+            return self.load_completed(id);
         }
-        let capsules = self.list_capsules()?;
-        capsules
+        let records = self.list_completed()?;
+        records
             .into_iter()
             .find(|c| c.pending_count() > 0)
-            .ok_or(ElenchusError::NoCapsuleFound)
+            .ok_or(ElenchusError::NoUnpackableSession)
     }
 
     pub fn save(&self, session: &Session) -> Result<(), ElenchusError> {
@@ -645,7 +654,7 @@ impl SessionStore {
         parent_context: Option<ParentContext>,
     ) -> Result<Session, ElenchusError> {
         let mut session = Session::new(topic, track, parent_id, parent_context)?;
-        while self.path_for(&session.id).exists() || self.capsule_path_for(&session.id).exists() {
+        while self.path_for(&session.id).exists() || self.history_path_for(&session.id).exists() {
             session.id = gen_session_id();
         }
         self.save(&session)?;

@@ -43,8 +43,8 @@ If only one active session exists, `--session <id>` can be omitted.
 | Command | Phase | Purpose |
 | :--- | :--- | :--- |
 | `elenchus start --topic "<topic>"` | Any | Start a new session in Phase A |
-| `elenchus unpack [--from <capsule>] --id <n>` | Any | Open a sealed module from a completed session as a fresh next-layer session |
-| `elenchus list` | Any | List active/paused sessions and completed capsules with unpackable modules |
+| `elenchus unpack [--from <session_id>] --id <n>` | Any | Open a sealed module from a completed session as a fresh next-layer session |
+| `elenchus list` | Any | List active/paused sessions and completed sessions with unpackable modules |
 | `elenchus history [--limit <n> \| --all] [--query "<text>"]` | Any | List completed sessions (newest first) with summaries and metadata |
 | `elenchus show [<id>]` | Any | Show detailed summary (takeaway, slices, sealed modules, misconceptions, lineage) of a completed session (defaults to latest) |
 | `elenchus status` | Any | Show current `PROGRESS` and `DIRECTIVE` |
@@ -54,7 +54,7 @@ If only one active session exists, `--session <id>` can be omitted.
 | `elenchus dissonance --reason "<err>"` | B, E | Enter Phase D on core in-scope reasoning error |
 | `elenchus fail` | D | Increment failure count and escalate scaffolding level |
 | `elenchus resolve [--level <low\|medium\|high>]` | D | Return to interrupted phase after self-correction or boundary clarification |
-| `elenchus seal --item "<module>: <one-line interface>"` | A–E | Encapsulate a lower-layer detail or prerequisite behind its interface (alias: `blackbox`) |
+| `elenchus seal --item "<module>: <one-line interface>"` | A–E | Encapsulate a lower-layer detail or prerequisite behind its interface |
 | `elenchus subsession --topic "<prereq>"` | A–E | Pause current session and open a nested prerequisite session |
 | `elenchus pause` / `elenchus resume --session <id>` | Active / Paused | Pause active session or resume a paused one |
 | `elenchus finish --summary "<1-2 sentence takeaway>"` | E | Close session, archive summary/slices/misconceptions/sealed modules to history, and auto-resume parent if nested |

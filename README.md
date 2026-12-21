@@ -14,7 +14,7 @@ Elenchus isn't built for that. It exists to preserve the autonomy of thinking fo
 
 Using this assumes you already have an agent. Paste this repository's link into your agent and ask it how to install and use it.
 
-If you only use a regular web chat, you can also copy [standalone/prompt.en.md](standalone/prompt.en.md) or [standalone/prompt.zh.md](standalone/prompt.zh.md) directly as a system prompt.
+If you only use a regular web chat, you can also copy [standalone-webchat-prompts/prompt.en.md](standalone-webchat-prompts/prompt.en.md) or [standalone-webchat-prompts/prompt.zh.md](standalone-webchat-prompts/prompt.zh.md) directly as a system prompt.
 
 > [!WARNING]
-> I built this project for my own learning. Apart from the core learning flow, everything else was vibe-coded. I didn't even review it. The standalone prompts under `standalone/` are not expected to be maintained, and the project itself probably won't be maintained either.
+> I built this project for my own learning. Apart from the core learning flow, everything else was vibe-coded. I didn't even review it. The standalone prompts under `standalone-webchat-prompts/` are not expected to be maintained, and the project itself probably won't be maintained either.

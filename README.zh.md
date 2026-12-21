@@ -14,7 +14,7 @@ Elenchus 不解决那个问题。它只是为了保留人自己思考的自主�
 
 使用它的前提是你有一个 Agent。直接把这个仓库的链接复制过去，问你的 Agent 如何安装和使用就行。
 
-如果只用普通网页对话，也可以直接复制 [standalone/prompt.zh.md](standalone/prompt.zh.md) 或 [standalone/prompt.en.md](standalone/prompt.en.md) 作为系统提示词。
+如果只用普通网页对话，也可以直接复制 [standalone-webchat-prompts/prompt.zh.md](standalone-webchat-prompts/prompt.zh.md) 或 [standalone-webchat-prompts/prompt.en.md](standalone-webchat-prompts/prompt.en.md) 作为系统提示词。
 
 > [!WARNING]
-> 这个项目是我为了自己学习造出来的。除了核心的学习过程流之外，其余部分都是 vibe code 出来的，我甚至没有 review。`standalone/` 下的纯提示词版本预计不会再维护，甚至这个项目本身也不会维护。
+> 这个项目是我为了自己学习造出来的。除了核心的学习过程流之外，其余部分都是 vibe code 出来的，我甚至没有 review。`standalone-webchat-prompts/` 下的纯提示词版本预计不会再维护，甚至这个项目本身也不会维护。

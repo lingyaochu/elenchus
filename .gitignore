@@ -1,3 +1,4 @@
 /cli/target
+/dev-scripts
 *.swp
 .DS_Store

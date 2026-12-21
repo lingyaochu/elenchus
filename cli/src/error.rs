@@ -14,7 +14,7 @@ pub enum ElenchusError {
     #[error("Multiple paused sessions found ({ids}). Specify one with `elenchus resume --session <id>`.")]
     AmbiguousPausedSession { ids: String },
 
-    #[error("Session `{id}` not found. Run `elenchus list` to inspect existing sessions.")]
+    #[error("Session `{id}` not found. Run `elenchus list` or `elenchus history` to inspect existing sessions.")]
     SessionNotFound { id: String },
 
     #[error("Session `{id}` is paused (status: Paused). Finish or abort its subsession, or run `elenchus resume --session {id}` first.")]
@@ -39,10 +39,13 @@ pub enum ElenchusError {
     #[error("Too many slices ({count}; max {max}). Lock this session to one abstraction layer (3-4 cohesive slices) and encapsulate lower-level details with `--seal`.")]
     TooManySlices { count: usize, max: usize },
 
+    #[error("No completed sessions found. Complete a session with `elenchus finish --summary \"...\"` first.")]
+    NoCompletedSession,
+
     #[error("No completed session with sealed modules found to unpack. Run `elenchus list` to inspect available capsules.")]
     NoCapsuleFound,
 
-    #[error("Completed capsule `{id}` not found. Run `elenchus list` to inspect available capsules.")]
+    #[error("Completed capsule `{id}` not found. Run `elenchus list` or `elenchus history` to inspect completed sessions.")]
     CapsuleNotFound { id: String },
 
     #[error("Sealed item #{id} does not exist in capsule `{capsule_id}`.")]
@@ -90,6 +93,7 @@ impl ElenchusError {
             Self::UseVerifyFailInVerifyPhase => "USE_VERIFY_FAIL",
             Self::EmptySlices => "EMPTY_SLICES",
             Self::TooManySlices { .. } => "TOO_MANY_SLICES",
+            Self::NoCompletedSession => "NO_COMPLETED_SESSION",
             Self::NoCapsuleFound => "NO_CAPSULE_FOUND",
             Self::CapsuleNotFound { .. } => "CAPSULE_NOT_FOUND",
             Self::InvalidSealedItemId { .. } => "INVALID_SEALED_ITEM_ID",

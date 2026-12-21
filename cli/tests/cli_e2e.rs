@@ -56,7 +56,7 @@ fn full_lifecycle_with_telemetry_and_cleanup() {
     let sid = extract_session_id(&out);
 
     // 2. Illegal finish in Phase A -> rejected and logged to telemetry
-    let (ok, _, err) = run_cli(&dir, &["finish"]);
+    let (ok, _, err) = run_cli(&dir, &["finish", "--summary", "Premature finish"]);
     assert!(!ok);
     assert!(err.contains("INVALID_PHASE"));
 
@@ -156,11 +156,24 @@ fn full_lifecycle_with_telemetry_and_cleanup() {
     assert!(ok, "verify pass 2 failed: {err}");
     assert!(out.contains("Phase: Consolidate (E)"));
 
-    // 10. Finish E -> deletes session file
-    let (ok, out, err) = run_cli(&dir, &["finish"]);
+    // 10. Finish E -> requires non-empty --summary, archives to history and deletes active session file
+    let (ok, _, err) = run_cli(&dir, &["finish", "--summary", "   "]);
+    assert!(!ok);
+    assert!(err.contains("EMPTY_FIELD"));
+    assert!(dir.join("sessions").join(format!("{sid}.json")).exists());
+
+    let (ok, out, err) = run_cli(
+        &dir,
+        &[
+            "finish",
+            "--summary",
+            "Fourier transform projects signals onto orthogonal complex exponentials via inner products.",
+        ],
+    );
     assert!(ok, "finish failed: {err}");
     assert!(out.contains("SESSION FINISHED"));
     assert!(!dir.join("sessions").join(format!("{sid}.json")).exists());
+    assert!(dir.join("capsules").join(format!("{sid}.json")).exists());
 
     // 11. Inspect telemetry JSONL
     let events_raw = fs::read_to_string(dir.join("telemetry").join("events.jsonl")).unwrap();
@@ -228,17 +241,55 @@ fn subsession_pauses_parent_and_auto_resumes_on_finish() {
     assert!(ok);
     let (ok, _, _) = run_cli(&dir, &["verify", "--result", "pass"]);
     assert!(ok);
-    let (ok, out, err) = run_cli(&dir, &["finish"]);
+    let (ok, out, err) = run_cli(
+        &dir,
+        &[
+            "finish",
+            "--summary",
+            "Partial derivatives hold other variables fixed while differentiating along one coordinate.",
+        ],
+    );
     assert!(ok, "child finish failed: {err}");
     assert!(out.contains("PARENT SESSION RESUMED"));
     assert!(out.contains(&format!("Session: {parent_id} [active]")));
     assert!(out.contains("Phase: Guide (B)"));
 
-    // Child file deleted, parent now active again
+    // Child file deleted from active sessions, archived to history with parent link, parent now active again
     assert!(!dir.join("sessions").join(format!("{child_id}.json")).exists());
+    assert!(dir.join("capsules").join(format!("{child_id}.json")).exists());
     let (ok, out, err) = run_cli(&dir, &["status"]);
     assert!(ok, "parent status failed: {err}");
     assert!(out.contains(&format!("Session: {parent_id} [active]")));
+
+    // Complete parent session too and verify subsession <-> parent association in history & show
+    let (ok, _, _) = run_cli(&dir, &["advance", "--complete", "1", "2", "--verify-count", "1"]);
+    assert!(ok);
+    let (ok, _, _) = run_cli(&dir, &["verify", "--result", "pass"]);
+    assert!(ok);
+    let (ok, _, err) = run_cli(
+        &dir,
+        &[
+            "finish",
+            "--summary",
+            "Stationary action yields the Euler-Lagrange equations via calculus of variations.",
+        ],
+    );
+    assert!(ok, "parent finish failed: {err}");
+
+    let (ok, out, err) = run_cli(&dir, &["history"]);
+    assert!(ok, "history failed: {err}");
+    assert!(out.contains(&format!("[subsession of {parent_id}]")));
+    assert!(out.contains("Partial Derivatives"));
+    assert!(out.contains("Lagrangian Mechanics"));
+
+    let (ok, out, err) = run_cli(&dir, &["show", &parent_id]);
+    assert!(ok, "show parent failed: {err}");
+    assert!(out.contains("Subsessions (1):"));
+    assert!(out.contains(&format!("- {child_id} \"Partial Derivatives\"")));
+
+    let (ok, out, err) = run_cli(&dir, &["show", &child_id]);
+    assert!(ok, "show child failed: {err}");
+    assert!(out.contains(&format!("Parent Session: {parent_id} (\"Lagrangian Mechanics\")")));
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -364,11 +415,153 @@ fn encapsulation_slice_cap_finish_capsule_and_unpack() {
     ));
     assert!(out.contains("Interface to Unpack: Cluster Scheduling：routes multi-turn requests and separates prefill/decode nodes"));
 
-    // 7. `list` now marks #2 as unpacked ([x]) with 1/2 remaining
+    // 7. `list` now marks #2 as unpacked ([x]) with 1/2 remaining and points to history
     let (ok, out, err) = run_cli(&dir, &["list"]);
     assert!(ok, "list after unpack failed: {err}");
     assert!(out.contains("(1/2 remaining)"));
     assert!(out.contains("[x] #2: Cluster Scheduling："));
+    assert!(out.contains("Completed History: 1 session(s)"));
+
+    // 8. Finish unpacked session (with 0 sealed items) and check lineage in `show`
+    let (ok, _, _) = run_cli(&dir, &["anchor", "--level", "high", "--slices", "PD disaggregation"]);
+    assert!(ok);
+    let (ok, _, _) = run_cli(&dir, &["advance", "--complete", "1", "--verify-count", "1"]);
+    assert!(ok);
+    let (ok, _, _) = run_cli(&dir, &["verify", "--result", "pass"]);
+    assert!(ok);
+    let (ok, out, err) = run_cli(
+        &dir,
+        &[
+            "finish",
+            "--summary",
+            "Separating prefill and decode pools prevents compute-heavy prefill bursts from stalling token decode latency.",
+        ],
+    );
+    assert!(ok, "finish unpacked child failed: {err}");
+    assert!(!out.contains("SEALED MODULES (OPTIONAL NEXT-LAYER UNPACK)"));
+
+    let (ok, out, err) = run_cli(&dir, &["show", &next_sid]);
+    assert!(ok, "show unpacked child failed: {err}");
+    assert!(out.contains(&format!("Unpacked From: {parent_sid}")));
+    assert!(out.contains("PD disaggregation (completed)"));
+
+    let (ok, out, err) = run_cli(&dir, &["show", &parent_sid]);
+    assert!(ok, "show unpacked parent failed: {err}");
+    assert!(out.contains("Unpacked Into (1):"));
+    assert!(out.contains(&format!("- {next_sid} \"Cluster Scheduling\"")));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn history_query_limit_show_and_legacy_capsule_compat() {
+    let dir = temp_data_dir("history_and_compat");
+
+    // Empty history & show behavior
+    let (ok, out, err) = run_cli(&dir, &["history"]);
+    assert!(ok, "empty history failed: {err}");
+    assert!(out.contains("No completed sessions."));
+    let (ok, _, err) = run_cli(&dir, &["show"]);
+    assert!(!ok);
+    assert!(err.contains("NO_COMPLETED_SESSION"));
+
+    // Write a legacy capsule JSON (without track/final_level/slices/misconceptions/parent_id/unpacked_from)
+    fs::create_dir_all(dir.join("capsules")).unwrap();
+    let legacy_json = r#"{
+  "id": "old001",
+  "topic": "Legacy Memory Hierarchy",
+  "summary": "Caches exploit spatial and temporal locality to hide DRAM latency.",
+  "completed_at": "2025-01-01T00:00:00Z",
+  "completed_at_unix": 1735689600,
+  "items": [
+    { "id": 1, "item": "Cache Coherence: MESI protocol", "unpacked": false }
+  ]
+}"#;
+    fs::write(dir.join("capsules").join("old001.json"), legacy_json).unwrap();
+
+    // Complete a new session without sealed items, including a misconception
+    let (ok, out, err) = run_cli(&dir, &["start", "--topic", "Bayesian Inference"]);
+    assert!(ok, "start failed: {err}");
+    let bayes_id = extract_session_id(&out);
+    let (ok, _, _) = run_cli(
+        &dir,
+        &[
+            "anchor",
+            "--level",
+            "medium",
+            "--slices",
+            "Prior vs likelihood",
+            "Posterior normalization",
+        ],
+    );
+    assert!(ok);
+    let (ok, _, _) = run_cli(
+        &dir,
+        &["dissonance", "--reason", "Confused P(A|B) with P(B|A)"],
+    );
+    assert!(ok);
+    let (ok, _, _) = run_cli(&dir, &["resolve"]);
+    assert!(ok);
+    let (ok, _, _) = run_cli(
+        &dir,
+        &["advance", "--complete", "1", "2", "--verify-count", "1"],
+    );
+    assert!(ok);
+    let (ok, _, _) = run_cli(&dir, &["verify", "--result", "pass"]);
+    assert!(ok);
+
+    // Missing --summary must fail
+    let (ok, _, _) = run_cli(&dir, &["finish"]);
+    assert!(!ok);
+
+    let (ok, _, err) = run_cli(
+        &dir,
+        &[
+            "finish",
+            "--summary",
+            "Posterior is proportional to prior times likelihood; evidence normalizes the distribution.",
+        ],
+    );
+    assert!(ok, "finish bayes failed: {err}");
+
+    // `history` lists both newest-first; `--limit 1` truncates; `--all` shows all
+    let (ok, out, err) = run_cli(&dir, &["history", "--limit", "1"]);
+    assert!(ok, "history limit failed: {err}");
+    assert!(out.contains("showing 1 of 2"));
+    assert!(out.contains("Bayesian Inference"));
+    assert!(!out.contains("Legacy Memory Hierarchy"));
+
+    let (ok, out, err) = run_cli(&dir, &["history", "--all"]);
+    assert!(ok, "history all failed: {err}");
+    assert!(out.contains("Completed Sessions (2):"));
+    assert!(out.contains("Bayesian Inference"));
+    assert!(out.contains("Legacy Memory Hierarchy"));
+
+    // Multi-word case-insensitive `--query` matches across slices/misconceptions/summary
+    let (ok, out, err) = run_cli(&dir, &["history", "--query", "posterior p(a|b)"]);
+    assert!(ok, "history query failed: {err}");
+    assert!(out.contains("Completed Sessions matching \"posterior p(a|b)\" (1):"));
+    assert!(out.contains(&bayes_id));
+    assert!(!out.contains("old001"));
+
+    // Query matching legacy capsule's sealed item
+    let (ok, out, err) = run_cli(&dir, &["history", "--query", "mesi locality"]);
+    assert!(ok, "history legacy query failed: {err}");
+    assert!(out.contains("old001"));
+
+    // Default `show` shows most recently completed session with full slices & misconceptions
+    let (ok, out, err) = run_cli(&dir, &["show"]);
+    assert!(ok, "default show failed: {err}");
+    assert!(out.contains(&format!("Session: {bayes_id} (track: theory, final_level: medium)")));
+    assert!(out.contains("Prior vs likelihood (completed)"));
+    assert!(out.contains("Misconceptions Resolved (1):"));
+    assert!(out.contains("Confused P(A|B) with P(B|A)"));
+
+    // `show` works on legacy capsule via `--session` too
+    let (ok, out, err) = run_cli(&dir, &["show", "--session", "old001"]);
+    assert!(ok, "show legacy failed: {err}");
+    assert!(out.contains("Session: old001 (track: theory)"));
+    assert!(out.contains("Cache Coherence: MESI protocol"));
 
     let _ = fs::remove_dir_all(&dir);
 }

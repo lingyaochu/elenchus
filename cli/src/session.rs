@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::ElenchusError;
+use crate::tracks::theory::{CognitiveLevel, Slice, SliceStatus};
 use crate::tracks::{TrackData, TrackKind};
 use crate::util::{format_utc_iso8601, gen_session_id, now_unix_secs};
 
@@ -41,20 +42,195 @@ pub struct SealedItem {
     pub unpacked: bool,
 }
 
+fn default_track() -> TrackKind {
+    TrackKind::Theory
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Capsule {
     pub id: String,
     pub topic: String,
+    #[serde(default = "default_track")]
+    pub track: TrackKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_level: Option<CognitiveLevel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slices: Vec<Slice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub misconceptions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpacked_from: Option<ParentContext>,
     pub completed_at: String,
     pub completed_at_unix: u64,
+    #[serde(default)]
     pub items: Vec<SealedItem>,
 }
 
 impl Capsule {
     pub fn pending_count(&self) -> usize {
         self.items.iter().filter(|i| !i.unpacked).count()
+    }
+
+    pub fn matches_query(&self, query: &str) -> bool {
+        let terms: Vec<String> = query
+            .split_whitespace()
+            .map(|t| t.to_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect();
+        if terms.is_empty() {
+            return true;
+        }
+
+        let mut haystack = String::new();
+        haystack.push_str(&self.id.to_lowercase());
+        haystack.push(' ');
+        haystack.push_str(&self.topic.to_lowercase());
+        if let Some(summary) = &self.summary {
+            haystack.push(' ');
+            haystack.push_str(&summary.to_lowercase());
+        }
+        for slice in &self.slices {
+            haystack.push(' ');
+            haystack.push_str(&slice.title.to_lowercase());
+        }
+        for item in &self.items {
+            haystack.push(' ');
+            haystack.push_str(&item.item.to_lowercase());
+        }
+        for m in &self.misconceptions {
+            haystack.push(' ');
+            haystack.push_str(&m.to_lowercase());
+        }
+        if let Some(ctx) = &self.unpacked_from {
+            haystack.push(' ');
+            haystack.push_str(&ctx.from_topic.to_lowercase());
+            haystack.push(' ');
+            haystack.push_str(&ctx.interface.to_lowercase());
+        }
+
+        terms.iter().all(|term| haystack.contains(term))
+    }
+
+    pub fn format_detail(&self, all_completed: &[Capsule]) -> String {
+        let mut lines = Vec::new();
+        lines.push("=== COMPLETED SESSION ===".to_string());
+        if let Some(level) = self.final_level {
+            lines.push(format!(
+                "Session: {} (track: {}, final_level: {})",
+                self.id, self.track, level
+            ));
+        } else {
+            lines.push(format!("Session: {} (track: {})", self.id, self.track));
+        }
+        lines.push(format!("Topic: {}", self.topic));
+        lines.push(format!("Completed: {}", self.completed_at));
+
+        if let Some(pid) = &self.parent_id {
+            if let Some(parent) = all_completed.iter().find(|c| c.id == *pid) {
+                lines.push(format!(
+                    "Parent Session: {} (\"{}\")",
+                    pid, parent.topic
+                ));
+            } else {
+                lines.push(format!("Parent Session: {}", pid));
+            }
+        }
+        if let Some(ctx) = &self.unpacked_from {
+            lines.push(format!(
+                "Unpacked From: {} (\"{}\") — {}",
+                ctx.from_session_id, ctx.from_topic, ctx.interface
+            ));
+        }
+
+        match &self.summary {
+            Some(s) => lines.push(format!("Summary: {}", s)),
+            None => lines.push("Summary: (none)".to_string()),
+        }
+
+        if !self.slices.is_empty() {
+            let completed = self
+                .slices
+                .iter()
+                .filter(|s| s.status == SliceStatus::Completed)
+                .count();
+            let pruned = self
+                .slices
+                .iter()
+                .filter(|s| s.status == SliceStatus::Pruned)
+                .count();
+            lines.push(format!(
+                "Slices ({} total | {} completed, {} pruned):",
+                self.slices.len(),
+                completed,
+                pruned
+            ));
+            for slice in &self.slices {
+                let mark = match slice.status {
+                    SliceStatus::Pending => "[ ]",
+                    SliceStatus::Completed => "[x]",
+                    SliceStatus::Pruned => "[~]",
+                };
+                lines.push(format!(
+                    "  {} #{}: {} ({})",
+                    mark, slice.id, slice.title, slice.status
+                ));
+            }
+        }
+
+        if !self.items.is_empty() {
+            lines.push(format!(
+                "Sealed Modules ({}/{} remaining):",
+                self.pending_count(),
+                self.items.len()
+            ));
+            for item in &self.items {
+                let mark = if item.unpacked { "[x]" } else { "[ ]" };
+                lines.push(format!("  {} #{}: {}", mark, item.id, item.item));
+            }
+        }
+
+        if !self.misconceptions.is_empty() {
+            lines.push(format!(
+                "Misconceptions Resolved ({}):",
+                self.misconceptions.len()
+            ));
+            for m in &self.misconceptions {
+                lines.push(format!("  - {}", m));
+            }
+        }
+
+        let subsessions: Vec<&Capsule> = all_completed
+            .iter()
+            .filter(|c| c.parent_id.as_deref() == Some(self.id.as_str()))
+            .collect();
+        if !subsessions.is_empty() {
+            lines.push(format!("Subsessions ({}):", subsessions.len()));
+            for sub in subsessions {
+                lines.push(format!("  - {} \"{}\"", sub.id, sub.topic));
+            }
+        }
+
+        let unpacked_children: Vec<&Capsule> = all_completed
+            .iter()
+            .filter(|c| {
+                c.unpacked_from
+                    .as_ref()
+                    .map(|ctx| ctx.from_session_id == self.id)
+                    .unwrap_or(false)
+            })
+            .collect();
+        if !unpacked_children.is_empty() {
+            lines.push(format!("Unpacked Into ({}):", unpacked_children.len()));
+            for child in unpacked_children {
+                lines.push(format!("  - {} \"{}\"", child.id, child.topic));
+            }
+        }
+
+        lines.join("\n")
     }
 }
 
@@ -146,12 +322,10 @@ impl Session {
         Ok(())
     }
 
-    pub fn into_capsule(&self, summary: Option<String>) -> Option<Capsule> {
-        let cleaned_summary = summary
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        if self.sealed.is_empty() {
-            return None;
+    pub fn into_capsule(&self, summary: String) -> Result<Capsule, ElenchusError> {
+        let cleaned_summary = summary.trim().to_string();
+        if cleaned_summary.is_empty() {
+            return Err(ElenchusError::EmptyField { field: "summary" });
         }
         let now = now_unix_secs();
         let items = self
@@ -164,10 +338,17 @@ impl Session {
                 unpacked: false,
             })
             .collect();
-        Some(Capsule {
+        let theory = self.data.as_theory();
+        Ok(Capsule {
             id: self.id.clone(),
             topic: self.topic.clone(),
-            summary: cleaned_summary,
+            track: self.data.kind(),
+            summary: Some(cleaned_summary),
+            final_level: Some(theory.cognitive_level),
+            slices: theory.slices.clone(),
+            misconceptions: theory.misconceptions.clone(),
+            parent_id: self.parent_id.clone(),
+            unpacked_from: self.parent_context.clone(),
             completed_at: format_utc_iso8601(now),
             completed_at_unix: now,
             items,

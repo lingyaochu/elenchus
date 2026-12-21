@@ -58,8 +58,25 @@ enum Command {
     },
     /// Show current session progress and active directive
     Status,
-    /// List all active and paused sessions
+    /// List all active/paused sessions and pending unpackable capsules
     List,
+    /// List completed sessions (newest first) with optional keyword filter
+    History {
+        /// Maximum number of completed sessions to display (ignored when --all is set)
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        /// Show all completed sessions without limit
+        #[arg(long)]
+        all: bool,
+        /// Optional case-insensitive filter matched against topic, summary, slices, sealed items, and misconceptions
+        #[arg(long)]
+        query: Option<String>,
+    },
+    /// Show detailed summary of a completed (or active/paused) session by ID (defaults to latest completed)
+    Show {
+        /// Session ID to inspect (can also be passed via --session <id>)
+        id: Option<String>,
+    },
     /// Phase A -> B: set cognitive level, cohesive slices (1..=5), and sealed lower-layer interfaces
     Anchor {
         #[arg(long, value_enum)]
@@ -134,11 +151,11 @@ enum Command {
     Pause,
     /// Resume a paused session
     Resume,
-    /// Phase E -> Finished: close session and save sealed modules for optional later unpacking
+    /// Phase E -> Finished: close session, persist summary/capsule to history, and auto-resume parent if nested
     Finish {
-        /// Concise 1-2 sentence core takeaway carried as parent context if the user later unpacks a sealed module
+        /// Concise 1-2 sentence core takeaway saved to completed history (required)
         #[arg(long)]
-        summary: Option<String>,
+        summary: String,
     },
     /// Abort and delete the session immediately
     Abort {
@@ -153,6 +170,8 @@ impl Command {
             Self::Start { .. } => "start",
             Self::Status => "status",
             Self::List => "list",
+            Self::History { .. } => "history",
+            Self::Show { .. } => "show",
             Self::Anchor { .. } => "anchor",
             Self::Advance { .. } => "advance",
             Self::Verify { .. } => "verify",
@@ -261,9 +280,9 @@ fn run(
                 }
             }
 
-            let capsules: Vec<_> = store
-                .list_capsules()?
-                .into_iter()
+            let all_capsules = store.list_capsules()?;
+            let capsules: Vec<_> = all_capsules
+                .iter()
                 .filter(|c| c.pending_count() > 0)
                 .take(5)
                 .collect();
@@ -283,6 +302,126 @@ fn run(
                         println!("    {} #{}: {}", mark, item.id, item.item);
                     }
                 }
+            }
+            if !all_capsules.is_empty() {
+                println!();
+                println!(
+                    "Completed History: {} session(s) (run `elenchus history` to browse, `elenchus show <id>` for summary).",
+                    all_capsules.len()
+                );
+            }
+        }
+
+        Command::History { limit, all, query } => {
+            let all_completed = store.list_capsules()?;
+            if all_completed.is_empty() {
+                println!("No completed sessions.");
+                return Ok(());
+            }
+
+            let cleaned_query = query
+                .as_deref()
+                .map(str::trim)
+                .filter(|q| !q.is_empty());
+
+            let matched: Vec<_> = all_completed
+                .into_iter()
+                .filter(|c| match cleaned_query {
+                    Some(q) => c.matches_query(q),
+                    None => true,
+                })
+                .collect();
+
+            if matched.is_empty() {
+                println!(
+                    "No completed sessions matching \"{}\".",
+                    cleaned_query.unwrap_or_default()
+                );
+                return Ok(());
+            }
+
+            let total_matched = matched.len();
+            let shown_items: Vec<_> = if *all {
+                matched
+            } else {
+                matched.into_iter().take(*limit).collect()
+            };
+
+            let heading_filter = cleaned_query
+                .map(|q| format!(" matching \"{q}\""))
+                .unwrap_or_default();
+            if shown_items.len() < total_matched {
+                println!(
+                    "Completed Sessions{} (showing {} of {}; pass --all for full list):",
+                    heading_filter,
+                    shown_items.len(),
+                    total_matched
+                );
+            } else {
+                println!(
+                    "Completed Sessions{} ({}):",
+                    heading_filter,
+                    shown_items.len()
+                );
+            }
+
+            for c in &shown_items {
+                let relation = if let Some(pid) = &c.parent_id {
+                    format!(" [subsession of {pid}]")
+                } else if let Some(ctx) = &c.unpacked_from {
+                    format!(" [unpacked from {}]", ctx.from_session_id)
+                } else {
+                    String::new()
+                };
+
+                let mut meta = Vec::new();
+                if !c.slices.is_empty() {
+                    meta.push(format!("slices={}", c.slices.len()));
+                }
+                if !c.items.is_empty() {
+                    meta.push(format!("sealed={}/{}", c.pending_count(), c.items.len()));
+                }
+                if !c.misconceptions.is_empty() {
+                    meta.push(format!("misconceptions={}", c.misconceptions.len()));
+                }
+                let meta_str = if meta.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", meta.join(", "))
+                };
+
+                println!(
+                    "  {} [{}] topic=\"{}\"{}{}",
+                    c.id, c.completed_at, c.topic, relation, meta_str
+                );
+                if let Some(summary) = &c.summary {
+                    println!("    summary: {}", summary);
+                }
+            }
+            println!();
+            println!("Inspect full details with: `elenchus show <id>`");
+        }
+
+        Command::Show { id } => {
+            let target_id = id.as_deref().or(explicit_id);
+            let all_completed = store.list_capsules()?;
+
+            if let Some(tid) = target_id {
+                err_ctx.session_id = Some(tid.to_string());
+                if let Some(record) = all_completed.iter().find(|c| c.id == tid) {
+                    println!("{}", record.format_detail(&all_completed));
+                } else if let Ok(active) = store.load(tid) {
+                    println!("{}", active.format_progress());
+                } else {
+                    return Err(ElenchusError::SessionNotFound {
+                        id: tid.to_string(),
+                    });
+                }
+            } else if let Some(latest) = all_completed.first() {
+                err_ctx.session_id = Some(latest.id.clone());
+                println!("{}", latest.format_detail(&all_completed));
+            } else {
+                return Err(ElenchusError::NoCompletedSession);
             }
         }
 
@@ -547,38 +686,28 @@ fn run(
             err_ctx.current_phase = Some(from_phase.to_string());
 
             session.data.as_theory_mut().finish()?;
+            let record = session.into_capsule(summary.clone())?;
             let elapsed = session.touch();
+            store.save_capsule(&record)?;
             telemetry.record_transition(&session, "finish", from_phase, "finished", elapsed);
             telemetry.record_summary(&session, "finished", None, None);
-
-            let saved_capsule = if session.parent_id.is_none() {
-                if let Some(capsule) = session.into_capsule(summary.clone()) {
-                    store.save_capsule(&capsule)?;
-                    Some(capsule)
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
             store.delete(&session.id)?;
 
             println!("=== SESSION FINISHED ===");
             println!(
-                "Session `{}` (topic: \"{}\") completed and cleaned up.",
+                "Session `{}` (topic: \"{}\") completed and archived to history.",
                 session.id, session.topic
             );
-            if let Some(capsule) = &saved_capsule {
+            if session.parent_id.is_none() && !record.items.is_empty() {
                 println!();
                 println!("=== SEALED MODULES (OPTIONAL NEXT-LAYER UNPACK) ===");
-                println!("Capsule: {}", capsule.id);
-                for item in &capsule.items {
+                println!("Capsule: {}", record.id);
+                for item in &record.items {
                     println!("  #{}: {}", item.id, item.item);
                 }
                 println!(
                     "To drill into any module later: `elenchus unpack --from {} --id <n>`",
-                    capsule.id
+                    record.id
                 );
             }
             println!();

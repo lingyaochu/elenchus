@@ -419,11 +419,14 @@ pub fn resolve_data_dir(explicit: Option<PathBuf>) -> PathBuf {
     if let Some(env_dir) = std::env::var_os("ELENCHUS_DATA_DIR").filter(|v| !v.is_empty()) {
         return PathBuf::from(env_dir);
     }
-    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(xdg).join("elenchus");
     }
     if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(home).join(".cache").join("elenchus");
+        return PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("elenchus");
     }
     std::env::temp_dir().join("elenchus")
 }

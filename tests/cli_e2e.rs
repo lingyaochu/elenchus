@@ -588,3 +588,75 @@ fn history_query_limit_show_and_unpack_errors() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn data_dir_uses_xdg_data_home_and_home_fallback() {
+    let root = temp_data_dir("xdg_data_dir");
+    let fake_home = root.join("home");
+    let xdg_data = root.join("xdg_data");
+    fs::create_dir_all(&fake_home).unwrap();
+    fs::create_dir_all(&xdg_data).unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_elenchus");
+
+    // 1. Uses `$XDG_DATA_HOME/elenchus` when set
+    let output = Command::new(bin)
+        .env("HOME", &fake_home)
+        .env("XDG_DATA_HOME", &xdg_data)
+        .env_remove("ELENCHUS_DATA_DIR")
+        .args(["start", "--topic", "XDG Data Topic"])
+        .output()
+        .expect("failed to run elenchus binary");
+    assert!(
+        output.status.success(),
+        "start with XDG_DATA_HOME failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let sid = extract_session_id(&String::from_utf8_lossy(&output.stdout));
+    assert!(
+        xdg_data
+            .join("elenchus")
+            .join("sessions")
+            .join(format!("{sid}.json"))
+            .exists()
+    );
+
+    // 2. Falls back to `$HOME/.local/share/elenchus` when `XDG_DATA_HOME` is unset
+    let output = Command::new(bin)
+        .env("HOME", &fake_home)
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("ELENCHUS_DATA_DIR")
+        .args(["start", "--topic", "Home Data Topic"])
+        .output()
+        .expect("failed to run elenchus binary");
+    assert!(
+        output.status.success(),
+        "start with HOME fallback failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let home_sid = extract_session_id(&String::from_utf8_lossy(&output.stdout));
+    assert!(
+        fake_home
+            .join(".local")
+            .join("share")
+            .join("elenchus")
+            .join("sessions")
+            .join(format!("{home_sid}.json"))
+            .exists()
+    );
+
+    // 3. `ELENCHUS_DATA_DIR` takes precedence over `XDG_DATA_HOME`
+    let custom_dir = root.join("custom_data");
+    let output = Command::new(bin)
+        .env("HOME", &fake_home)
+        .env("XDG_DATA_HOME", &xdg_data)
+        .env("ELENCHUS_DATA_DIR", &custom_dir)
+        .args(["start", "--topic", "Custom Env Topic"])
+        .output()
+        .expect("failed to run elenchus binary");
+    assert!(output.status.success());
+    let custom_sid = extract_session_id(&String::from_utf8_lossy(&output.stdout));
+    assert!(custom_dir.join("sessions").join(format!("{custom_sid}.json")).exists());
+
+    let _ = fs::remove_dir_all(&root);
+}

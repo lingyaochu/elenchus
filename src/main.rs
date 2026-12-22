@@ -5,12 +5,14 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::{PromptKey, PromptLoader};
+use elenchus::review::{format_days, ReviewOutcome};
 use elenchus::session::{
     extract_module_topic, resolve_data_dir, ParentContext, Session, SessionStatus, SessionStore,
 };
 use elenchus::telemetry::{AbortReason, Telemetry};
 use elenchus::tracks::theory::CognitiveLevel;
 use elenchus::tracks::TrackKind;
+use elenchus::util::now_unix_secs;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -55,6 +57,18 @@ enum Command {
         /// Learning track (defaults to theory)
         #[arg(long, value_enum, default_value_t = TrackKind::Theory)]
         track: TrackKind,
+    },
+    /// Start a 1-question cold DSR review (or retire/unretire a completed topic)
+    Review {
+        /// Review a specific completed session ID (works even if not yet due)
+        #[arg(long)]
+        id: Option<String>,
+        /// Retire a completed session from future review recommendations
+        #[arg(long)]
+        retire: Option<String>,
+        /// Re-enable a retired completed session for future reviews
+        #[arg(long)]
+        unretire: Option<String>,
     },
     /// Show current session progress and active directive
     Status,
@@ -109,6 +123,12 @@ enum Command {
         /// Concise description of the error (required when --result fail)
         #[arg(long)]
         reason: Option<String>,
+        /// Concise one-line summary of the tested scenario (required when --result pass)
+        #[arg(long)]
+        scenario: Option<String>,
+        /// Mark a passed verification as hard (hesitated or needed minor re-angling without hitting D)
+        #[arg(long, default_value_t = false)]
+        hard: bool,
     },
     /// Phase B or E -> D: enter cognitive dissonance remodeling on core error
     Dissonance {
@@ -167,6 +187,7 @@ impl Command {
     fn name(&self) -> &'static str {
         match self {
             Self::Start { .. } => "start",
+            Self::Review { .. } => "review",
             Self::Status => "status",
             Self::List => "list",
             Self::History { .. } => "history",
@@ -199,7 +220,10 @@ fn print_session_turn(session: &Session, prompts: &PromptLoader, include_princip
     println!("=== DIRECTIVE ===");
     println!(
         "{}",
-        prompts.render_directive(session.data.directive_prompt_key(), include_principles)
+        prompts.render_directive(
+            session.data.directive_prompt_key(session.is_review()),
+            include_principles
+        )
     );
 }
 
@@ -254,7 +278,105 @@ fn run(
             print_session_turn(&session, prompts, true);
         }
 
+        Command::Review {
+            id,
+            retire,
+            unretire,
+        } => {
+            let mode_count =
+                usize::from(id.is_some()) + usize::from(retire.is_some()) + usize::from(unretire.is_some());
+            if mode_count > 1 {
+                return Err(ElenchusError::ConflictingFlags {
+                    msg: "Use at most one of `--id`, `--retire`, or `--unretire`.".to_string(),
+                });
+            }
+
+            if let Some(tid) = retire {
+                let mut completed = store.load_completed(tid)?;
+                completed.review.retired = true;
+                store.save_completed(&completed)?;
+                println!(
+                    "Retired `{}` (topic: \"{}\") from future review recommendations.",
+                    completed.id, completed.topic
+                );
+                return Ok(());
+            }
+
+            if let Some(tid) = unretire {
+                let mut completed = store.load_completed(tid)?;
+                completed.review.retired = false;
+                store.save_completed(&completed)?;
+                println!(
+                    "Re-enabled `{}` (topic: \"{}\") for future review recommendations.",
+                    completed.id, completed.topic
+                );
+                return Ok(());
+            }
+
+            let active_ids = store.active_session_ids()?;
+            if !active_ids.is_empty() {
+                return Err(ElenchusError::ActiveSessionExists {
+                    ids: active_ids.join(", "),
+                });
+            }
+
+            let now = now_unix_secs();
+            let completed = if let Some(tid) = id {
+                store.load_completed(tid)?
+            } else {
+                let due = store.due_reviews(now)?;
+                if let Some((top, _)) = due.into_iter().next() {
+                    top
+                } else {
+                    println!("No reviews due right now.");
+                    let upcoming = store.upcoming_reviews(now, 3)?;
+                    if !upcoming.is_empty() {
+                        println!("Closest upcoming candidates (start manually with `elenchus review --id <id>`):");
+                        for (c, st) in upcoming {
+                            println!(
+                                "  {} topic=\"{}\" (R={:.0}%, due in {})",
+                                c.id,
+                                c.topic,
+                                st.retrievability * 100.0,
+                                format_days(st.due_in_days)
+                            );
+                        }
+                    }
+                    return Ok(());
+                }
+            };
+
+            let session = store.create_review_session(&completed, None)?;
+            telemetry.record_transition(
+                &session,
+                "review",
+                "none",
+                session.data.phase_machine_name(),
+                0,
+            );
+            print_session_turn(&session, prompts, true);
+        }
+
         Command::List => {
+            let now = now_unix_secs();
+            let due = store.due_reviews(now)?;
+            if !due.is_empty() {
+                println!("Due Reviews ({}):", due.len());
+                for (c, st) in &due {
+                    println!(
+                        "  {} topic=\"{}\" (R={:.0}%, overdue {}, reps={}, lapses={})",
+                        c.id,
+                        c.topic,
+                        st.retrievability * 100.0,
+                        format_days(-st.due_in_days),
+                        c.review.reps,
+                        c.review.lapses
+                    );
+                }
+                println!("  Run `elenchus review` to start the top-priority 1-question cold review.");
+                println!();
+            }
+
             let sessions = store.list()?;
             if sessions.is_empty() {
                 println!("No active or paused sessions.");
@@ -266,13 +388,19 @@ fn run(
                         .as_deref()
                         .map(|p| format!(" parent={p}"))
                         .unwrap_or_default();
+                    let mode = if let Some(target) = &s.review_of {
+                        format!(" review_of={}", target.session_id)
+                    } else {
+                        String::new()
+                    };
                     println!(
-                        "  {} [{}] track={} phase={} topic=\"{}\"{} updated={}",
+                        "  {} [{}] track={} phase={} topic=\"{}\"{}{} updated={}",
                         s.id,
                         s.status,
                         s.data.kind(),
                         s.data.phase_display(),
                         s.topic,
+                        mode,
                         parent,
                         s.updated_at
                     );
@@ -487,24 +615,96 @@ fn run(
             print_session_turn(&session, prompts, false);
         }
 
-        Command::Verify { result, reason } => {
+        Command::Verify {
+            result,
+            reason,
+            scenario,
+            hard,
+        } => {
             let mut session = store.resolve(explicit_id, false)?;
             err_ctx.session_id = Some(session.id.clone());
             let from_phase = session.data.phase_machine_name();
             err_ctx.current_phase = Some(from_phase.to_string());
+            let is_review = session.is_review();
 
             let pass = matches!(result, VerifyResult::Pass);
-            session.data.as_theory_mut().verify(pass, reason.clone())?;
+            let all_passed = session.data.as_theory_mut().verify(
+                pass,
+                reason.clone(),
+                scenario.clone(),
+                *hard,
+                is_review,
+            )?;
             let elapsed = session.touch();
-            store.save(&session)?;
-            telemetry.record_transition(
-                &session,
-                "verify",
-                from_phase,
-                session.data.phase_machine_name(),
-                elapsed,
-            );
-            print_session_turn(&session, prompts, false);
+
+            if is_review && all_passed {
+                let target = session
+                    .review_of
+                    .as_ref()
+                    .expect("review session has review_of target")
+                    .clone();
+                let outcome = session.data.as_theory().review_outcome();
+                let now = now_unix_secs();
+
+                let mut completed = store.load_completed(&target.session_id)?;
+                let st_before = completed.review.status(now);
+                let s_before = completed.review.stability_days;
+                let d_before = completed.review.difficulty;
+
+                completed.review.record_review(outcome, now);
+                for sc in session.data.as_theory().tested_scenarios() {
+                    completed.review.add_scenario(&sc);
+                }
+                for m in &session.data.as_theory().misconceptions {
+                    if !completed.misconceptions.iter().any(|existing| existing == m) {
+                        completed.misconceptions.push(m.clone());
+                    }
+                }
+                store.save_completed(&completed)?;
+
+                telemetry.record_transition(&session, "verify", from_phase, "finished", elapsed);
+                telemetry.record_review_summary(
+                    &session,
+                    &completed.id,
+                    &outcome.to_string(),
+                    s_before,
+                    completed.review.stability_days,
+                    d_before,
+                    completed.review.difficulty,
+                    st_before.retrievability,
+                    st_before.elapsed_days,
+                );
+                store.delete(&session.id)?;
+
+                println!("=== REVIEW COMPLETE ===");
+                println!(
+                    "Reviewed `{}` (topic: \"{}\") | outcome: {} | stability: {} -> {} | next review in ~{}",
+                    completed.id,
+                    completed.topic,
+                    outcome,
+                    format_days(s_before),
+                    format_days(completed.review.stability_days),
+                    format_days(completed.review.due_interval_days())
+                );
+                println!();
+                println!("=== DIRECTIVE ===");
+                println!(
+                    "{}",
+                    prompts.render_directive(PromptKey::TheoryReviewFinished, false)
+                );
+
+                maybe_resume_parent(session.parent_id.as_deref(), store, telemetry, prompts)?;
+            } else {
+                store.save(&session)?;
+                telemetry.record_transition(
+                    &session,
+                    "verify",
+                    from_phase,
+                    session.data.phase_machine_name(),
+                    elapsed,
+                );
+                print_session_turn(&session, prompts, false);
+            }
         }
 
         Command::Dissonance { reason } => {
@@ -572,6 +772,11 @@ fn run(
             err_ctx.session_id = Some(parent.id.clone());
             let parent_phase = parent.data.phase_machine_name();
             err_ctx.current_phase = Some(parent_phase.to_string());
+            if parent.is_review() {
+                return Err(ElenchusError::InvalidReviewCommand {
+                    cmd: "subsession".to_string(),
+                });
+            }
 
             // Validate child topic before pausing parent.
             let child =
@@ -603,6 +808,11 @@ fn run(
             err_ctx.session_id = Some(session.id.clone());
             let phase = session.data.phase_machine_name();
             err_ctx.current_phase = Some(phase.to_string());
+            if session.is_review() {
+                return Err(ElenchusError::InvalidReviewCommand {
+                    cmd: "seal".to_string(),
+                });
+            }
 
             session.add_sealed(item.clone())?;
             let elapsed = session.touch();
@@ -707,6 +917,23 @@ fn run(
                     record.id
                 );
             }
+            if session.parent_id.is_none()
+                && let Some((due_item, due_status)) = store
+                    .due_reviews(now_unix_secs())?
+                    .into_iter()
+                    .find(|(c, _)| c.id != record.id)
+            {
+                println!();
+                println!("=== DUE REVIEW (OPTIONAL) ===");
+                println!(
+                    "  {} topic=\"{}\" (R={:.0}%, overdue {})",
+                    due_item.id,
+                    due_item.topic,
+                    due_status.retrievability * 100.0,
+                    format_days(-due_status.due_in_days)
+                );
+                println!("  Optional 1-question cold review: `elenchus review --id {}`", due_item.id);
+            }
             println!();
             println!("=== DIRECTIVE ===");
             println!("{}", prompts.render_directive(PromptKey::TheoryFinished, false));
@@ -723,13 +950,74 @@ fn run(
 
             let elapsed = session.touch();
             telemetry.record_transition(&session, "abort", from_phase, "aborted", elapsed);
-            telemetry.record_summary(&session, "aborted", *reason, Some(from_phase));
-            store.delete(&session.id)?;
 
-            println!(
-                "Session `{}` (topic: \"{}\") aborted and cleaned up.",
-                session.id, session.topic
-            );
+            if let Some(target) = session.review_of.clone() {
+                let record_lapse = *reason == Some(AbortReason::Forgotten)
+                    || session.data.as_theory().had_verify_lapse();
+                let now = now_unix_secs();
+                if let Ok(mut completed) = store.load_completed(&target.session_id) {
+                    let st_before = completed.review.status(now);
+                    let s_before = completed.review.stability_days;
+                    let d_before = completed.review.difficulty;
+                    if record_lapse {
+                        completed.review.record_review(ReviewOutcome::Lapse, now);
+                        for m in &session.data.as_theory().misconceptions {
+                            if !completed.misconceptions.iter().any(|existing| existing == m) {
+                                completed.misconceptions.push(m.clone());
+                            }
+                        }
+                        store.save_completed(&completed)?;
+                        telemetry.record_review_summary(
+                            &session,
+                            &completed.id,
+                            "lapse",
+                            s_before,
+                            completed.review.stability_days,
+                            d_before,
+                            completed.review.difficulty,
+                            st_before.retrievability,
+                            st_before.elapsed_days,
+                        );
+                        println!(
+                            "Review session `{}` aborted (lapse recorded for `{}`: stability {} -> {}, next review in ~{}).",
+                            session.id,
+                            completed.id,
+                            format_days(s_before),
+                            format_days(completed.review.stability_days),
+                            format_days(completed.review.due_interval_days())
+                        );
+                    } else {
+                        telemetry.record_review_summary(
+                            &session,
+                            &completed.id,
+                            "aborted",
+                            s_before,
+                            s_before,
+                            d_before,
+                            d_before,
+                            st_before.retrievability,
+                            st_before.elapsed_days,
+                        );
+                        println!(
+                            "Review session `{}` (topic: \"{}\") aborted without changing DSR state.",
+                            session.id, session.topic
+                        );
+                    }
+                } else {
+                    println!(
+                        "Review session `{}` (topic: \"{}\") aborted and cleaned up.",
+                        session.id, session.topic
+                    );
+                }
+            } else {
+                telemetry.record_summary(&session, "aborted", *reason, Some(from_phase));
+                println!(
+                    "Session `{}` (topic: \"{}\") aborted and cleaned up.",
+                    session.id, session.topic
+                );
+            }
+
+            store.delete(&session.id)?;
 
             let resumed =
                 maybe_resume_parent(session.parent_id.as_deref(), store, telemetry, prompts)?;

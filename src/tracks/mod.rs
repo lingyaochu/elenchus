@@ -53,15 +53,15 @@ impl TrackData {
         }
     }
 
-    pub fn directive_prompt_key(&self) -> PromptKey {
+    pub fn directive_prompt_key(&self, is_review: bool) -> PromptKey {
         match self {
-            Self::Theory(t) => t.directive_prompt_key(),
+            Self::Theory(t) => t.directive_prompt_key(is_review),
         }
     }
 
-    pub fn format_progress_lines(&self) -> Vec<String> {
+    pub fn format_progress_lines(&self, is_review: bool) -> Vec<String> {
         match self {
-            Self::Theory(t) => t.format_progress_lines(),
+            Self::Theory(t) => t.format_progress_lines(is_review),
         }
     }
 

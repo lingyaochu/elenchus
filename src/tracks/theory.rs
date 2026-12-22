@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ElenchusError;
 use crate::prompt_loader::PromptKey;
+use crate::review::ReviewOutcome;
 use crate::util::{rand_u64, shuffle};
 
 pub const MAX_SLICES: usize = 5;
@@ -116,6 +117,10 @@ pub struct VerifySlot {
     pub kind: PremiseKind,
     pub passed: bool,
     pub attempts: u8,
+    #[serde(default)]
+    pub hard: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scenario: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -154,6 +159,8 @@ impl VerifyProgress {
                 kind,
                 passed: false,
                 attempts: 0,
+                hard: false,
+                scenario: None,
             })
             .collect();
         Ok(Self { target, slots })
@@ -238,25 +245,41 @@ impl TheoryState {
         }
     }
 
-    /// Architectural seam for future spaced-repetition cold State C review sessions.
-    #[allow(dead_code)]
+    /// Standalone cold State C verification session for DSR spaced review.
     pub fn new_verify_standalone(
         target: u8,
+        level: CognitiveLevel,
+        slices: Vec<Slice>,
         misconceptions: Vec<String>,
     ) -> Result<Self, ElenchusError> {
         let verify = VerifyProgress::generate(target)?;
+        let cognitive_level = match level {
+            CognitiveLevel::Unknown => CognitiveLevel::Medium,
+            other => other,
+        };
         Ok(Self {
             phase: Phase::Verify,
-            cognitive_level: CognitiveLevel::Medium,
-            slices: Vec::new(),
+            cognitive_level,
+            slices,
             misconceptions,
             verify,
             dissonance: None,
-            metrics: TheoryMetrics::default(),
+            metrics: TheoryMetrics {
+                init_level: Some(cognitive_level),
+                ..TheoryMetrics::default()
+            },
         })
     }
 
-    pub fn allowed_commands(&self) -> Vec<&'static str> {
+    pub fn allowed_commands(&self, is_review: bool) -> Vec<&'static str> {
+        if is_review {
+            return match self.phase {
+                Phase::Verify => vec!["verify", "pause", "abort", "status"],
+                Phase::Dissonance => vec!["fail", "resolve", "pause", "abort", "status"],
+                Phase::Finished => vec!["status"],
+                _ => vec!["abort", "status"],
+            };
+        }
         match self.phase {
             Phase::Probe => vec!["anchor", "seal", "subsession", "pause", "abort", "status"],
             Phase::Guide => vec![
@@ -305,7 +328,7 @@ impl TheoryState {
             Err(ElenchusError::InvalidPhase {
                 cmd: cmd.to_string(),
                 phase: self.phase.to_string(),
-                allowed: self.allowed_commands().join(", "),
+                allowed: self.allowed_commands(false).join(", "),
             })
         }
     }
@@ -479,7 +502,14 @@ impl TheoryState {
         Ok(())
     }
 
-    pub fn verify(&mut self, pass: bool, reason: Option<String>) -> Result<(), ElenchusError> {
+    pub fn verify(
+        &mut self,
+        pass: bool,
+        reason: Option<String>,
+        scenario: Option<String>,
+        hard: bool,
+        is_review: bool,
+    ) -> Result<bool, ElenchusError> {
         self.require_phase("verify", &[Phase::Verify])?;
         let idx = self
             .verify
@@ -487,16 +517,27 @@ impl TheoryState {
             .ok_or_else(|| ElenchusError::InvalidPhase {
                 cmd: "verify".to_string(),
                 phase: self.phase.to_string(),
-                allowed: self.allowed_commands().join(", "),
+                allowed: self.allowed_commands(is_review).join(", "),
             })?;
 
         if pass {
+            let cleaned_scenario = scenario
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .ok_or(ElenchusError::MissingScenario)?;
             self.verify.slots[idx].attempts += 1;
             self.verify.slots[idx].passed = true;
-            if self.verify.passed_count() >= self.verify.target {
-                self.phase = Phase::Consolidate;
+            self.verify.slots[idx].hard = hard;
+            self.verify.slots[idx].scenario = Some(cleaned_scenario);
+            let all_passed = self.verify.passed_count() >= self.verify.target;
+            if all_passed {
+                self.phase = if is_review {
+                    Phase::Finished
+                } else {
+                    Phase::Consolidate
+                };
             }
-            Ok(())
+            Ok(all_passed)
         } else {
             let reason = reason
                 .map(|r| r.trim().to_string())
@@ -511,7 +552,44 @@ impl TheoryState {
                 fail_count: 0,
             });
             self.phase = Phase::Dissonance;
-            Ok(())
+            Ok(false)
+        }
+    }
+
+    pub fn tested_scenarios(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for slot in &self.verify.slots {
+            if let Some(s) = &slot.scenario {
+                let cleaned = s.trim();
+                if !cleaned.is_empty() && !out.iter().any(|existing| existing == cleaned) {
+                    out.push(cleaned.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    pub fn any_hard_verify(&self) -> bool {
+        self.verify.slots.iter().any(|s| s.hard)
+    }
+
+    pub fn had_verify_lapse(&self) -> bool {
+        self.metrics.dissonance_from_c > 0
+            || self.dissonance.is_some()
+            || self
+                .verify
+                .slots
+                .iter()
+                .any(|s| (s.passed && s.attempts > 1) || (!s.passed && s.attempts > 0))
+    }
+
+    pub fn review_outcome(&self) -> ReviewOutcome {
+        if self.had_verify_lapse() {
+            ReviewOutcome::Lapse
+        } else if self.any_hard_verify() {
+            ReviewOutcome::Hard
+        } else {
+            ReviewOutcome::Clean
         }
     }
 
@@ -577,14 +655,20 @@ impl TheoryState {
         Ok(())
     }
 
-    pub fn directive_prompt_key(&self) -> PromptKey {
+    pub fn directive_prompt_key(&self, is_review: bool) -> PromptKey {
         match self.phase {
             Phase::Probe => PromptKey::TheoryStateA,
             Phase::Guide => match self.cognitive_level {
                 CognitiveLevel::Low => PromptKey::TheoryStateBLow,
                 _ => PromptKey::TheoryStateB,
             },
-            Phase::Verify => PromptKey::TheoryStateC,
+            Phase::Verify => {
+                if is_review {
+                    PromptKey::TheoryReviewVerify
+                } else {
+                    PromptKey::TheoryStateC
+                }
+            }
             Phase::Dissonance => {
                 let count = self.dissonance.as_ref().map(|d| d.fail_count).unwrap_or(0);
                 match count {
@@ -594,11 +678,17 @@ impl TheoryState {
                 }
             }
             Phase::Consolidate => PromptKey::TheoryStateE,
-            Phase::Finished => PromptKey::TheoryFinished,
+            Phase::Finished => {
+                if is_review {
+                    PromptKey::TheoryReviewFinished
+                } else {
+                    PromptKey::TheoryFinished
+                }
+            }
         }
     }
 
-    pub fn format_progress_lines(&self) -> Vec<String> {
+    pub fn format_progress_lines(&self, is_review: bool) -> Vec<String> {
         let mut lines = Vec::new();
         lines.push(format!("Phase: {}", self.phase));
         lines.push(format!("Cognitive Level: {}", self.cognitive_level));
@@ -686,7 +776,7 @@ impl TheoryState {
 
         lines.push(format!(
             "Allowed Next Commands: {}",
-            self.allowed_commands().join(", ")
+            self.allowed_commands(is_review).join(", ")
         ));
         lines
     }
@@ -724,7 +814,7 @@ mod tests {
     #[test]
     fn full_happy_path_and_dissonance_return_stack() {
         let mut st = TheoryState::new_probe();
-        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateA);
+        assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateA);
 
         // Cannot finish from Probe
         assert!(matches!(st.finish(), Err(ElenchusError::InvalidPhase { .. })));
@@ -736,7 +826,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(st.phase, Phase::Guide);
-        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateBLow);
+        assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateBLow);
 
         // Reject entering Verify while pending slices remain
         assert!(matches!(
@@ -748,17 +838,17 @@ mod tests {
         st.enter_dissonance("Confused force with velocity".into())
             .unwrap();
         assert_eq!(st.phase, Phase::Dissonance);
-        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateD0);
+        assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateD0);
         assert_eq!(st.misconceptions, vec!["Confused force with velocity"]);
 
         assert_eq!(st.record_dissonance_fail().unwrap(), 1);
-        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateD1);
+        assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateD1);
         assert_eq!(st.record_dissonance_fail().unwrap(), 2);
-        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateD2);
+        assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateD2);
 
         let returned = st.resolve_dissonance(Some(CognitiveLevel::Medium)).unwrap();
         assert_eq!(returned, Phase::Guide);
-        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateB);
+        assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateB);
 
         // Complete #1, prune #2 (leap), complete #3 and enter C with 2 checks
         st.advance(&[1, 3], &[2], None, Some(2)).unwrap();
@@ -766,18 +856,42 @@ mod tests {
         assert_eq!(st.verify.target, 2);
 
         // Fail check 1 -> circuit break to D -> resolve back to C
-        st.verify(false, Some("Missed boundary assumption".into()))
+        st.verify(false, Some("Missed boundary assumption".into()), None, false, false)
             .unwrap();
         assert_eq!(st.phase, Phase::Dissonance);
         assert_eq!(st.resolve_dissonance(None).unwrap(), Phase::Verify);
         assert_eq!(st.verify.passed_count(), 0);
         assert_eq!(st.verify.slots[0].attempts, 1);
 
+        // Pass without scenario must fail
+        assert!(matches!(
+            st.verify(true, None, None, false, false),
+            Err(ElenchusError::MissingScenario)
+        ));
+
         // Pass both checks -> auto transition to E
-        st.verify(true, None).unwrap();
+        assert!(!st
+            .verify(
+                true,
+                None,
+                Some("Boundary check on zero friction limit".into()),
+                false,
+                false
+            )
+            .unwrap());
         assert_eq!(st.phase, Phase::Verify);
-        st.verify(true, None).unwrap();
+        assert!(st
+            .verify(
+                true,
+                None,
+                Some("Flawed conservation claim under external force".into()),
+                true,
+                false
+            )
+            .unwrap());
         assert_eq!(st.phase, Phase::Consolidate);
+        assert_eq!(st.tested_scenarios().len(), 2);
+        assert!(st.any_hard_verify());
 
         // Dissonance from E -> D -> resolve back to E
         st.enter_dissonance("Omitted conservation condition".into())

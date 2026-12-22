@@ -69,6 +69,18 @@ pub enum ElenchusError {
     #[error("`verify --result fail` requires `--reason \"<concise error>\"`.")]
     MissingFailReason,
 
+    #[error("`verify --result pass` requires `--scenario \"<one-line scenario summary>\"`.")]
+    MissingScenario,
+
+    #[error("An active session ({ids}) is already running. Pause it with `elenchus pause` before starting a review.")]
+    ActiveSessionExists { ids: String },
+
+    #[error("Command `{cmd}` is not available in a cold review session.")]
+    InvalidReviewCommand { cmd: String },
+
+    #[error("{msg}")]
+    ConflictingFlags { msg: String },
+
     #[error("Empty input for `{field}` is not allowed.")]
     EmptyField { field: &'static str },
 
@@ -103,6 +115,10 @@ impl ElenchusError {
             Self::PendingSlicesRemain { .. } => "PENDING_SLICES_REMAIN",
             Self::InvalidVerifyCount { .. } => "INVALID_VERIFY_COUNT",
             Self::MissingFailReason => "MISSING_FAIL_REASON",
+            Self::MissingScenario => "MISSING_SCENARIO",
+            Self::ActiveSessionExists { .. } => "ACTIVE_SESSION_EXISTS",
+            Self::InvalidReviewCommand { .. } => "INVALID_REVIEW_COMMAND",
+            Self::ConflictingFlags { .. } => "CONFLICTING_FLAGS",
             Self::EmptyField { .. } => "EMPTY_FIELD",
             Self::Io(_) => "IO_ERROR",
             Self::Json(_) => "JSON_ERROR",

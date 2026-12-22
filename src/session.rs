@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::ElenchusError;
-use crate::tracks::theory::{CognitiveLevel, Slice, SliceStatus};
+use crate::review::{format_days, ReviewState, ReviewStatus, ReviewTarget};
+use crate::tracks::theory::{CognitiveLevel, Slice, SliceStatus, TheoryState};
 use crate::tracks::{TrackData, TrackKind};
 use crate::util::{format_utc_iso8601, gen_session_id, now_unix_secs};
 
@@ -41,7 +42,7 @@ pub struct SealedItem {
     pub unpacked: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompletedSession {
     pub id: String,
     pub topic: String,
@@ -61,6 +62,7 @@ pub struct CompletedSession {
     pub completed_at_unix: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sealed: Vec<SealedItem>,
+    pub review: ReviewState,
 }
 
 impl CompletedSession {
@@ -187,6 +189,33 @@ impl CompletedSession {
             }
         }
 
+        let status = self.review.status(now_unix_secs());
+        let due_label = if status.retired {
+            "retired".to_string()
+        } else if status.is_due {
+            format!("due now (overdue {})", format_days(-status.due_in_days))
+        } else {
+            format!("due in {}", format_days(status.due_in_days))
+        };
+        lines.push(format!(
+            "Review Schedule: {} | R={:.0}% | stability={} | difficulty={:.1} | reps={} | lapses={}",
+            due_label,
+            status.retrievability * 100.0,
+            format_days(self.review.stability_days),
+            self.review.difficulty,
+            self.review.reps,
+            self.review.lapses
+        ));
+        if !self.review.tested_scenarios.is_empty() {
+            lines.push(format!(
+                "Tested Scenarios ({}):",
+                self.review.tested_scenarios.len()
+            ));
+            for s in &self.review.tested_scenarios {
+                lines.push(format!("  - {}", s));
+            }
+        }
+
         let subsessions: Vec<&CompletedSession> = all_completed
             .iter()
             .filter(|c| c.parent_id.as_deref() == Some(self.id.as_str()))
@@ -247,6 +276,8 @@ pub struct Session {
     pub parent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_context: Option<ParentContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_of: Option<ReviewTarget>,
     pub topic: String,
     #[serde(default)]
     pub sealed: Vec<String>,
@@ -282,6 +313,7 @@ impl Session {
             status: SessionStatus::Active,
             parent_id,
             parent_context,
+            review_of: None,
             topic,
             sealed: Vec::new(),
             created_at: ts.clone(),
@@ -293,6 +325,46 @@ impl Session {
             pause_count: 0,
             data: TrackData::new(track),
         })
+    }
+
+    pub fn new_review(
+        completed: &CompletedSession,
+        parent_id: Option<String>,
+    ) -> Result<Self, ElenchusError> {
+        let now = now_unix_secs();
+        let ts = format_utc_iso8601(now);
+        let theory = TheoryState::new_verify_standalone(
+            1,
+            completed.final_level,
+            completed.slices.clone(),
+            completed.misconceptions.clone(),
+        )?;
+        let sealed = completed.sealed.iter().map(|s| s.item.clone()).collect();
+        Ok(Self {
+            id: gen_session_id(),
+            status: SessionStatus::Active,
+            parent_id,
+            parent_context: completed.unpacked_from.clone(),
+            review_of: Some(ReviewTarget {
+                session_id: completed.id.clone(),
+                summary: completed.summary.clone(),
+                tested_scenarios: completed.review.tested_scenarios.clone(),
+            }),
+            topic: completed.topic.clone(),
+            sealed,
+            created_at: ts.clone(),
+            updated_at: ts,
+            created_at_unix: now,
+            updated_at_unix: now,
+            subsession_count: 0,
+            sealed_count: 0,
+            pause_count: 0,
+            data: TrackData::Theory(theory),
+        })
+    }
+
+    pub fn is_review(&self) -> bool {
+        self.review_of.is_some()
     }
 
     pub fn set_topic(&mut self, topic: String) -> Result<(), ElenchusError> {
@@ -345,6 +417,16 @@ impl Session {
             })
             .collect();
         let theory = self.data.as_theory();
+        let dissonance_total = theory.metrics.dissonance_from_b
+            + theory.metrics.dissonance_from_c
+            + theory.metrics.dissonance_from_e;
+        let review = ReviewState::from_initial_session(
+            now,
+            dissonance_total,
+            theory.metrics.dissonance_from_c,
+            theory.any_hard_verify(),
+            theory.tested_scenarios(),
+        );
         Ok(CompletedSession {
             id: self.id.clone(),
             topic: self.topic.clone(),
@@ -359,6 +441,7 @@ impl Session {
             completed_at: format_utc_iso8601(now),
             completed_at_unix: now,
             sealed,
+            review,
         })
     }
 
@@ -385,6 +468,22 @@ impl Session {
             ));
             lines.push(format!("Interface to Unpack: {}", ctx.interface));
         }
+        if let Some(target) = &self.review_of {
+            lines.push(format!(
+                "Mode: Cold Review (source session: {})",
+                target.session_id
+            ));
+            lines.push(format!("Core Takeaway: {}", target.summary));
+            if !target.tested_scenarios.is_empty() {
+                lines.push(
+                    "Previously Tested Scenarios (DO NOT reuse; craft a genuinely new transfer angle):"
+                        .to_string(),
+                );
+                for (idx, s) in target.tested_scenarios.iter().enumerate() {
+                    lines.push(format!("  #{}: {}", idx + 1, s));
+                }
+            }
+        }
         if !self.sealed.is_empty() {
             lines.push(
                 "Sealed (Encapsulated — use interface only; NEVER derive, test, or penalize internals):"
@@ -394,7 +493,7 @@ impl Session {
                 lines.push(format!("  #{}: {}", idx + 1, item));
             }
         }
-        lines.extend(self.data.format_progress_lines());
+        lines.extend(self.data.format_progress_lines(self.is_review()));
         lines.join("\n")
     }
 }
@@ -663,6 +762,79 @@ impl SessionStore {
         }
     }
 
+    /// Check DSR review status for a single completed session (reusable seam for continuation warm-ups).
+    pub fn check_review_status(
+        &self,
+        id: &str,
+        now_unix: u64,
+    ) -> Result<ReviewStatus, ElenchusError> {
+        let completed = self.load_completed(id)?;
+        Ok(completed.review.status(now_unix))
+    }
+
+    /// List due completed sessions sorted by descending retrievability (closest to 0.85 threshold first).
+    pub fn due_reviews(
+        &self,
+        now_unix: u64,
+    ) -> Result<Vec<(CompletedSession, ReviewStatus)>, ElenchusError> {
+        let mut due: Vec<(CompletedSession, ReviewStatus)> = self
+            .list_completed()?
+            .into_iter()
+            .filter_map(|c| {
+                let status = c.review.status(now_unix);
+                if status.is_due {
+                    Some((c, status))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        due.sort_by(|(a, sa), (b, sb)| {
+            sb.retrievability
+                .total_cmp(&sa.retrievability)
+                .then_with(|| a.review.last_reviewed_at_unix.cmp(&b.review.last_reviewed_at_unix))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(due)
+    }
+
+    /// List non-retired, not-yet-due completed sessions sorted by ascending retrievability (soonest due first).
+    pub fn upcoming_reviews(
+        &self,
+        now_unix: u64,
+        limit: usize,
+    ) -> Result<Vec<(CompletedSession, ReviewStatus)>, ElenchusError> {
+        let mut items: Vec<(CompletedSession, ReviewStatus)> = self
+            .list_completed()?
+            .into_iter()
+            .filter_map(|c| {
+                let status = c.review.status(now_unix);
+                if !status.retired && !status.is_due {
+                    Some((c, status))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        items.sort_by(|(a, sa), (b, sb)| {
+            sa.retrievability
+                .total_cmp(&sb.retrievability)
+                .then_with(|| a.review.last_reviewed_at_unix.cmp(&b.review.last_reviewed_at_unix))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        items.truncate(limit);
+        Ok(items)
+    }
+
+    pub fn active_session_ids(&self) -> Result<Vec<String>, ElenchusError> {
+        Ok(self
+            .list()?
+            .into_iter()
+            .filter(|s| s.status == SessionStatus::Active)
+            .map(|s| s.id)
+            .collect())
+    }
+
     /// Create a fresh session with a collision-free ID.
     pub fn create_session(
         &self,
@@ -672,6 +844,20 @@ impl SessionStore {
         parent_context: Option<ParentContext>,
     ) -> Result<Session, ElenchusError> {
         let mut session = Session::new(topic, track, parent_id, parent_context)?;
+        while self.path_for(&session.id).exists() || self.history_path_for(&session.id).exists() {
+            session.id = gen_session_id();
+        }
+        self.save(&session)?;
+        Ok(session)
+    }
+
+    /// Create a standalone cold review session (accepts optional `parent_id` seam for future continuation warm-ups).
+    pub fn create_review_session(
+        &self,
+        completed: &CompletedSession,
+        parent_id: Option<String>,
+    ) -> Result<Session, ElenchusError> {
+        let mut session = Session::new_review(completed, parent_id)?;
         while self.path_for(&session.id).exists() || self.history_path_for(&session.id).exists() {
             session.id = gen_session_id();
         }

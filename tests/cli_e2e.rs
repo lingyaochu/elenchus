@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -146,13 +146,35 @@ fn full_lifecycle_with_telemetry_and_cleanup() {
     assert!(ok, "resolve back to C failed: {err}");
     assert!(out.contains("Phase: Verify (C)"));
 
-    // 9. Pass both checks -> auto transitions to E
-    let (ok, out, err) = run_cli(&dir, &["verify", "--result", "pass"]);
+    // 9. Pass without --scenario is rejected; passing both checks auto-transitions to E
+    let (ok, _, err) = run_cli(&dir, &["verify", "--result", "pass"]);
+    assert!(!ok);
+    assert!(err.contains("MISSING_SCENARIO"));
+
+    let (ok, out, err) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "pass",
+            "--scenario",
+            "Non-integrable step function boundary check",
+        ],
+    );
     assert!(ok, "verify pass 1 failed: {err}");
     assert!(out.contains("Verification: 1/2 passed"));
     assert!(out.contains("Phase: Verify (C)"));
 
-    let (ok, out, err) = run_cli(&dir, &["verify", "--result", "pass"]);
+    let (ok, out, err) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "pass",
+            "--scenario",
+            "Time-shift phase modulation transfer test",
+        ],
+    );
     assert!(ok, "verify pass 2 failed: {err}");
     assert!(out.contains("Phase: Consolidate (E)"));
 
@@ -239,7 +261,16 @@ fn subsession_pauses_parent_and_auto_resumes_on_finish() {
         &["advance", "--complete", "1", "--verify-count", "1"],
     );
     assert!(ok);
-    let (ok, _, _) = run_cli(&dir, &["verify", "--result", "pass"]);
+    let (ok, _, _) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "pass",
+            "--scenario",
+            "Hold y constant while varying x on paraboloid",
+        ],
+    );
     assert!(ok);
     let (ok, out, err) = run_cli(
         &dir,
@@ -264,7 +295,16 @@ fn subsession_pauses_parent_and_auto_resumes_on_finish() {
     // Complete parent session too and verify subsession <-> parent association in history & show
     let (ok, _, _) = run_cli(&dir, &["advance", "--complete", "1", "2", "--verify-count", "1"]);
     assert!(ok);
-    let (ok, _, _) = run_cli(&dir, &["verify", "--result", "pass"]);
+    let (ok, _, _) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "pass",
+            "--scenario",
+            "Free particle geodesic action extremum",
+        ],
+    );
     assert!(ok);
     let (ok, _, err) = run_cli(
         &dir,
@@ -380,9 +420,27 @@ fn encapsulation_slice_cap_finish_history_and_unpack() {
     assert!(ok, "advance failed: {err}");
     assert!(out.contains("Verification: 0/2 passed"));
 
-    let (ok, _, err) = run_cli(&dir, &["verify", "--result", "pass"]);
+    let (ok, _, err) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "pass",
+            "--scenario",
+            "Large batch decode arithmetic intensity check",
+        ],
+    );
     assert!(ok, "verify 1 failed: {err}");
-    let (ok, _, err) = run_cli(&dir, &["verify", "--result", "pass"]);
+    let (ok, _, err) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "pass",
+            "--scenario",
+            "Prefix cache invalidation on single changed token",
+        ],
+    );
     assert!(ok, "verify 2 failed: {err}");
 
     let (ok, out, err) = run_cli(
@@ -427,7 +485,16 @@ fn encapsulation_slice_cap_finish_history_and_unpack() {
     assert!(ok);
     let (ok, _, _) = run_cli(&dir, &["advance", "--complete", "1", "--verify-count", "1"]);
     assert!(ok);
-    let (ok, _, _) = run_cli(&dir, &["verify", "--result", "pass"]);
+    let (ok, _, _) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "pass",
+            "--scenario",
+            "KV transfer bandwidth bottleneck under PD split",
+        ],
+    );
     assert!(ok);
     let (ok, out, err) = run_cli(
         &dir,
@@ -487,7 +554,16 @@ fn history_query_limit_show_and_unpack_errors() {
     assert!(ok);
     let (ok, _, _) = run_cli(&dir, &["advance", "--complete", "1", "--verify-count", "1"]);
     assert!(ok);
-    let (ok, _, _) = run_cli(&dir, &["verify", "--result", "pass"]);
+    let (ok, _, _) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "pass",
+            "--scenario",
+            "Strided array traversal cache miss escalation",
+        ],
+    );
     assert!(ok);
     let (ok, _, err) = run_cli(
         &dir,
@@ -527,7 +603,16 @@ fn history_query_limit_show_and_unpack_errors() {
         &["advance", "--complete", "1", "2", "--verify-count", "1"],
     );
     assert!(ok);
-    let (ok, _, _) = run_cli(&dir, &["verify", "--result", "pass"]);
+    let (ok, _, _) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "pass",
+            "--scenario",
+            "Rare disease base-rate fallacy reversal",
+        ],
+    );
     assert!(ok);
 
     // Missing --summary must fail
@@ -659,4 +744,237 @@ fn data_dir_uses_xdg_data_home_and_home_fallback() {
     assert!(custom_dir.join("sessions").join(format!("{custom_sid}.json")).exists());
 
     let _ = fs::remove_dir_all(&root);
+}
+
+fn complete_quick_session(dir: &PathBuf, topic: &str, slice: &str, scenario: &str, summary: &str) -> String {
+    let (ok, out, err) = run_cli(dir, &["start", "--topic", topic]);
+    assert!(ok, "start {topic} failed: {err}");
+    let sid = extract_session_id(&out);
+    let (ok, _, err) = run_cli(dir, &["anchor", "--level", "medium", "--slices", slice]);
+    assert!(ok, "anchor {topic} failed: {err}");
+    let (ok, _, err) = run_cli(dir, &["advance", "--complete", "1", "--verify-count", "1"]);
+    assert!(ok, "advance {topic} failed: {err}");
+    let (ok, _, err) = run_cli(dir, &["verify", "--result", "pass", "--scenario", scenario]);
+    assert!(ok, "verify {topic} failed: {err}");
+    let (ok, _, err) = run_cli(dir, &["finish", "--summary", summary]);
+    assert!(ok, "finish {topic} failed: {err}");
+    sid
+}
+
+fn backdate_review_days(dir: &Path, session_id: &str, days_ago: u64) {
+    let path = dir.join("history").join(format!("{session_id}.json"));
+    let raw = fs::read_to_string(&path).unwrap();
+    let mut val: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let current = val["review"]["last_reviewed_at_unix"].as_u64().unwrap();
+    val["review"]["last_reviewed_at_unix"] = serde_json::json!(current.saturating_sub(days_ago * 86_400));
+    fs::write(&path, serde_json::to_string_pretty(&val).unwrap()).unwrap();
+}
+
+#[test]
+fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
+    let dir = temp_data_dir("dsr_review");
+
+    // 1. Complete two sessions; neither is due immediately
+    let id_a = complete_quick_session(
+        &dir,
+        "Entropy and Information",
+        "Surprise as -log p",
+        "Fair coin vs biased coin expected bits",
+        "Shannon entropy measures expected surprise and sets the lossless compression floor.",
+    );
+    let id_b = complete_quick_session(
+        &dir,
+        "Virtual Memory Paging",
+        "Page table translation",
+        "TLB miss walking multi-level page table",
+        "Page tables map virtual pages to physical frames while TLBs cache hot translations.",
+    );
+
+    // 2. When nothing is due, `elenchus review` prompts with closest upcoming candidates
+    let (ok, out, err) = run_cli(&dir, &["review"]);
+    assert!(ok, "empty due review failed: {err}");
+    assert!(out.contains("No reviews due right now."));
+    assert!(out.contains("Closest upcoming candidates"));
+    assert!(out.contains(&id_a));
+    assert!(out.contains(&id_b));
+
+    // 3. Backdate both so both are due: id_a (4 days ago -> higher R, closer to 0.85) vs id_b (20 days ago -> lower R)
+    backdate_review_days(&dir, &id_a, 4);
+    backdate_review_days(&dir, &id_b, 20);
+
+    // `list` shows Due Reviews sorted by descending R (id_a before id_b)
+    let (ok, out, err) = run_cli(&dir, &["list"]);
+    assert!(ok, "list with due reviews failed: {err}");
+    assert!(out.contains("Due Reviews (2):"));
+    let pos_a = out.find(&id_a).expect("id_a missing in due list");
+    let pos_b = out.find(&id_b).expect("id_b missing in due list");
+    assert!(pos_a < pos_b, "expected higher-R due item ({id_a}) before lower-R ({id_b}):\n{out}");
+
+    // 4. Active session blocks `review` (must pause first), while `start` stays silent about reviews
+    let (ok, start_out, err) = run_cli(&dir, &["start", "--topic", "TCP Congestion Control"]);
+    assert!(ok, "start failed: {err}");
+    assert!(!start_out.contains("DUE REVIEW"));
+    let active_sid = extract_session_id(&start_out);
+
+    let (ok, _, err) = run_cli(&dir, &["review"]);
+    assert!(!ok);
+    assert!(err.contains("ACTIVE_SESSION_EXISTS"));
+
+    // Retire/unretire still works even while another session is active
+    let (ok, out, err) = run_cli(&dir, &["review", "--retire", &id_b]);
+    assert!(ok, "retire failed: {err}");
+    assert!(out.contains("Retired"));
+    let (ok, out, err) = run_cli(&dir, &["review", "--unretire", &id_b]);
+    assert!(ok, "unretire failed: {err}");
+    assert!(out.contains("Re-enabled"));
+
+    // Finish the active session -> `finish` surfaces optional 1-line DUE REVIEW (top item: id_a)
+    let (ok, _, _) = run_cli(&dir, &["anchor", "--level", "high", "--slices", "AIMD"]);
+    assert!(ok);
+    let (ok, _, _) = run_cli(&dir, &["advance", "--complete", "1", "--verify-count", "1"]);
+    assert!(ok);
+    let (ok, _, _) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "pass",
+            "--scenario",
+            "Packet loss halving cwnd under steady RTT",
+        ],
+    );
+    assert!(ok);
+    let (ok, finish_out, err) = run_cli(
+        &dir,
+        &[
+            "finish",
+            "--summary",
+            "AIMD probes bandwidth linearly and backs off multiplicatively on congestion.",
+        ],
+    );
+    assert!(ok, "finish failed: {err}");
+    assert!(finish_out.contains("DUE REVIEW (OPTIONAL)"));
+    assert!(finish_out.contains(&id_a));
+    assert!(!finish_out.contains(&id_b));
+    assert!(!dir.join("sessions").join(format!("{active_sid}.json")).exists());
+
+    // 5. `elenchus review` auto-picks id_a (highest-R due item), injects previously tested scenarios, and rejects `seal`
+    let (ok, out, err) = run_cli(&dir, &["review"]);
+    assert!(ok, "review auto-pick failed: {err}");
+    assert!(out.contains(&format!("Mode: Cold Review (source session: {id_a})")));
+    assert!(out.contains("Previously Tested Scenarios"));
+    assert!(out.contains("Fair coin vs biased coin expected bits"));
+    assert!(out.contains("Cold Review: Standalone Closed-World Verification"));
+    let rev_sid = extract_session_id(&out);
+
+    let (ok, _, err) = run_cli(&dir, &["seal", "--item", "Should not work"]);
+    assert!(!ok);
+    assert!(err.contains("INVALID_REVIEW_COMMAND"));
+
+    // Clean pass auto-completes the review, deletes temporary review session, and boosts stability
+    let (ok, out, err) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "pass",
+            "--scenario",
+            "Cross-entropy penalty when true and coded distributions diverge",
+        ],
+    );
+    assert!(ok, "review verify pass failed: {err}");
+    assert!(out.contains("REVIEW COMPLETE"));
+    assert!(out.contains("outcome: clean"));
+    assert!(!dir.join("sessions").join(format!("{rev_sid}.json")).exists());
+
+    // Original completed record updated in place with reps=1 and both tested scenarios
+    let (ok, show_out, err) = run_cli(&dir, &["show", &id_a]);
+    assert!(ok, "show after clean review failed: {err}");
+    assert!(show_out.contains("reps=1 | lapses=0"));
+    assert!(show_out.contains("Cross-entropy penalty when true and coded distributions diverge"));
+
+    // 6. Review id_b: fail into D -> resolve -> pass records a Lapse and merges new misconception
+    let (ok, out, err) = run_cli(&dir, &["review"]);
+    assert!(ok, "review id_b failed: {err}");
+    assert!(out.contains(&format!("Mode: Cold Review (source session: {id_b})")));
+
+    let (ok, out, err) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "fail",
+            "--reason",
+            "Assumed TLB is flushed on every syscall",
+        ],
+    );
+    assert!(ok, "review fail failed: {err}");
+    assert!(out.contains("Phase: Dissonance (D)"));
+
+    let (ok, out, err) = run_cli(&dir, &["resolve"]);
+    assert!(ok, "review resolve failed: {err}");
+    assert!(out.contains("Phase: Verify (C)"));
+
+    let (ok, out, err) = run_cli(
+        &dir,
+        &[
+            "verify",
+            "--result",
+            "pass",
+            "--scenario",
+            "ASID tag preservation across context switches",
+        ],
+    );
+    assert!(ok, "review pass after lapse failed: {err}");
+    assert!(out.contains("REVIEW COMPLETE"));
+    assert!(out.contains("outcome: lapse"));
+
+    let (ok, show_b, err) = run_cli(&dir, &["show", &id_b]);
+    assert!(ok, "show id_b failed: {err}");
+    assert!(show_b.contains("lapses=1"));
+    assert!(show_b.contains("Assumed TLB is flushed on every syscall"));
+    assert!(show_b.contains("ASID tag preservation across context switches"));
+
+    // 7. User-initiated early review (--id) + abort distinction:
+    //    normal abort leaves DSR unchanged; `--reason forgotten` records a lapse
+    let raw_before = fs::read_to_string(dir.join("history").join(format!("{id_a}.json"))).unwrap();
+    let val_before: serde_json::Value = serde_json::from_str(&raw_before).unwrap();
+    let s_before = val_before["review"]["stability_days"].as_f64().unwrap();
+
+    let (ok, _, err) = run_cli(&dir, &["review", "--id", &id_a]);
+    assert!(ok, "manual early review start failed: {err}");
+    let (ok, out, err) = run_cli(&dir, &["abort", "--reason", "other"]);
+    assert!(ok, "normal review abort failed: {err}");
+    assert!(out.contains("without changing DSR state"));
+
+    let raw_after_other = fs::read_to_string(dir.join("history").join(format!("{id_a}.json"))).unwrap();
+    let val_after_other: serde_json::Value = serde_json::from_str(&raw_after_other).unwrap();
+    assert_eq!(val_after_other["review"]["stability_days"].as_f64().unwrap(), s_before);
+    assert_eq!(val_after_other["review"]["lapses"].as_u64().unwrap(), 0);
+
+    let (ok, _, err) = run_cli(&dir, &["review", "--id", &id_a]);
+    assert!(ok, "manual review for forgotten failed: {err}");
+    let (ok, out, err) = run_cli(&dir, &["abort", "--reason", "forgotten"]);
+    assert!(ok, "forgotten review abort failed: {err}");
+    assert!(out.contains("lapse recorded"));
+
+    let raw_after_forgot = fs::read_to_string(dir.join("history").join(format!("{id_a}.json"))).unwrap();
+    let val_after_forgot: serde_json::Value = serde_json::from_str(&raw_after_forgot).unwrap();
+    assert!(val_after_forgot["review"]["stability_days"].as_f64().unwrap() < s_before);
+    assert_eq!(val_after_forgot["review"]["lapses"].as_u64().unwrap(), 1);
+
+    // 8. Verify review_summary telemetry events were written
+    let events_raw = fs::read_to_string(dir.join("telemetry").join("events.jsonl")).unwrap();
+    let review_events: Vec<serde_json::Value> = events_raw
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .filter(|e| e["event"] == "review_summary")
+        .collect();
+    assert_eq!(review_events.len(), 4);
+    assert_eq!(review_events[0]["outcome"], "clean");
+    assert_eq!(review_events[1]["outcome"], "lapse");
+    assert_eq!(review_events[2]["outcome"], "aborted");
+    assert_eq!(review_events[3]["outcome"], "lapse");
+
+    let _ = fs::remove_dir_all(&dir);
 }

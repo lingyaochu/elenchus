@@ -21,6 +21,7 @@ pub enum AbortReason {
     PrereqTooLarge,
     #[value(alias = "already-knew")]
     AlreadyKnew,
+    Forgotten,
     Other,
 }
 
@@ -80,6 +81,22 @@ struct SessionSummaryEvent<'a> {
     subsession_count: u32,
     sealed_count: u32,
     pause_count: u32,
+}
+
+#[derive(Debug, Serialize)]
+struct ReviewSummaryEvent<'a> {
+    event: &'static str,
+    ts: String,
+    session_id: &'a str,
+    source_session_id: &'a str,
+    outcome: &'a str,
+    stability_before: f64,
+    stability_after: f64,
+    difficulty_before: f64,
+    difficulty_after: f64,
+    retrievability_at_review: f64,
+    elapsed_days: f64,
+    duration_sec: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -212,6 +229,39 @@ impl Telemetry {
             subsession_count: session.subsession_count,
             sealed_count: session.sealed_count,
             pause_count: session.pause_count,
+        };
+        self.append_json(&evt);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_review_summary(
+        &self,
+        session: &Session,
+        source_session_id: &str,
+        outcome: &str,
+        stability_before: f64,
+        stability_after: f64,
+        difficulty_before: f64,
+        difficulty_after: f64,
+        retrievability_at_review: f64,
+        elapsed_days: f64,
+    ) {
+        if !self.enabled {
+            return;
+        }
+        let evt = ReviewSummaryEvent {
+            event: "review_summary",
+            ts: format_utc_iso8601(now_unix_secs()),
+            session_id: &session.id,
+            source_session_id,
+            outcome,
+            stability_before,
+            stability_after,
+            difficulty_before,
+            difficulty_after,
+            retrievability_at_review,
+            elapsed_days,
+            duration_sec: session.total_duration_sec(),
         };
         self.append_json(&evt);
     }

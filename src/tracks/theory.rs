@@ -321,14 +321,19 @@ impl TheoryState {
         }
     }
 
-    fn require_phase(&self, cmd: &str, expected: &[Phase]) -> Result<(), ElenchusError> {
+    fn require_phase(
+        &self,
+        cmd: &str,
+        expected: &[Phase],
+        is_review: bool,
+    ) -> Result<(), ElenchusError> {
         if expected.contains(&self.phase) {
             Ok(())
         } else {
             Err(ElenchusError::InvalidPhase {
                 cmd: cmd.to_string(),
                 phase: self.phase.to_string(),
-                allowed: self.allowed_commands(false).join(", "),
+                allowed: self.allowed_commands(is_review).join(", "),
             })
         }
     }
@@ -338,7 +343,7 @@ impl TheoryState {
         level: CognitiveLevel,
         raw_slices: Vec<String>,
     ) -> Result<(), ElenchusError> {
-        self.require_phase("anchor", &[Phase::Probe])?;
+        self.require_phase("anchor", &[Phase::Probe], false)?;
         let cleaned: Vec<String> = raw_slices
             .into_iter()
             .map(|s| s.trim().to_string())
@@ -378,7 +383,7 @@ impl TheoryState {
         replan_slices: Option<Vec<String>>,
         verify_count: Option<u8>,
     ) -> Result<(), ElenchusError> {
-        self.require_phase("advance", &[Phase::Guide])?;
+        self.require_phase("advance", &[Phase::Guide], false)?;
         if complete_ids.is_empty() && prune_ids.is_empty() && replan_slices.is_none() {
             return Err(ElenchusError::EmptyAdvance);
         }
@@ -510,7 +515,7 @@ impl TheoryState {
         hard: bool,
         is_review: bool,
     ) -> Result<bool, ElenchusError> {
-        self.require_phase("verify", &[Phase::Verify])?;
+        self.require_phase("verify", &[Phase::Verify], is_review)?;
         let idx = self
             .verify
             .current_slot_index()
@@ -593,11 +598,11 @@ impl TheoryState {
         }
     }
 
-    pub fn enter_dissonance(&mut self, reason: String) -> Result<(), ElenchusError> {
+    pub fn enter_dissonance(&mut self, reason: String, is_review: bool) -> Result<(), ElenchusError> {
         if self.phase == Phase::Verify {
             return Err(ElenchusError::UseVerifyFailInVerifyPhase);
         }
-        self.require_phase("dissonance", &[Phase::Guide, Phase::Consolidate])?;
+        self.require_phase("dissonance", &[Phase::Guide, Phase::Consolidate], is_review)?;
         let reason = reason.trim().to_string();
         if reason.is_empty() {
             return Err(ElenchusError::EmptyField { field: "reason" });
@@ -625,8 +630,8 @@ impl TheoryState {
         Ok(())
     }
 
-    pub fn record_dissonance_fail(&mut self) -> Result<u8, ElenchusError> {
-        self.require_phase("fail", &[Phase::Dissonance])?;
+    pub fn record_dissonance_fail(&mut self, is_review: bool) -> Result<u8, ElenchusError> {
+        self.require_phase("fail", &[Phase::Dissonance], is_review)?;
         let ctx = self.dissonance.as_mut().expect("dissonance context exists in Phase::Dissonance");
         ctx.fail_count = ctx.fail_count.saturating_add(1);
         if ctx.fail_count > self.metrics.max_dissonance_fail_count {
@@ -638,8 +643,9 @@ impl TheoryState {
     pub fn resolve_dissonance(
         &mut self,
         new_level: Option<CognitiveLevel>,
+        is_review: bool,
     ) -> Result<Phase, ElenchusError> {
-        self.require_phase("resolve", &[Phase::Dissonance])?;
+        self.require_phase("resolve", &[Phase::Dissonance], is_review)?;
         let ctx = self.dissonance.take().expect("dissonance context exists in Phase::Dissonance");
         if let Some(level) = new_level {
             self.cognitive_level = level;
@@ -650,7 +656,7 @@ impl TheoryState {
     }
 
     pub fn finish(&mut self) -> Result<(), ElenchusError> {
-        self.require_phase("finish", &[Phase::Consolidate])?;
+        self.require_phase("finish", &[Phase::Consolidate], false)?;
         self.phase = Phase::Finished;
         Ok(())
     }
@@ -835,18 +841,18 @@ mod tests {
         ));
 
         // Dissonance from B -> D -> fail x2 -> resolve back to B with Medium level
-        st.enter_dissonance("Confused force with velocity".into())
+        st.enter_dissonance("Confused force with velocity".into(), false)
             .unwrap();
         assert_eq!(st.phase, Phase::Dissonance);
         assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateD0);
         assert_eq!(st.misconceptions, vec!["Confused force with velocity"]);
 
-        assert_eq!(st.record_dissonance_fail().unwrap(), 1);
+        assert_eq!(st.record_dissonance_fail(false).unwrap(), 1);
         assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateD1);
-        assert_eq!(st.record_dissonance_fail().unwrap(), 2);
+        assert_eq!(st.record_dissonance_fail(false).unwrap(), 2);
         assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateD2);
 
-        let returned = st.resolve_dissonance(Some(CognitiveLevel::Medium)).unwrap();
+        let returned = st.resolve_dissonance(Some(CognitiveLevel::Medium), false).unwrap();
         assert_eq!(returned, Phase::Guide);
         assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateB);
 
@@ -859,7 +865,7 @@ mod tests {
         st.verify(false, Some("Missed boundary assumption".into()), None, false, false)
             .unwrap();
         assert_eq!(st.phase, Phase::Dissonance);
-        assert_eq!(st.resolve_dissonance(None).unwrap(), Phase::Verify);
+        assert_eq!(st.resolve_dissonance(None, false).unwrap(), Phase::Verify);
         assert_eq!(st.verify.passed_count(), 0);
         assert_eq!(st.verify.slots[0].attempts, 1);
 
@@ -894,9 +900,9 @@ mod tests {
         assert!(st.any_hard_verify());
 
         // Dissonance from E -> D -> resolve back to E
-        st.enter_dissonance("Omitted conservation condition".into())
+        st.enter_dissonance("Omitted conservation condition".into(), false)
             .unwrap();
-        assert_eq!(st.resolve_dissonance(None).unwrap(), Phase::Consolidate);
+        assert_eq!(st.resolve_dissonance(None, false).unwrap(), Phase::Consolidate);
 
         // Finish E -> Finished
         st.finish().unwrap();

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use clap::ValueEnum;
 use serde::Serialize;
 
+use crate::review::{ReviewState, ReviewStatus};
 use crate::session::Session;
 use crate::tracks::theory::{PremiseKind, SliceStatus};
 use crate::util::{format_utc_iso8601, now_unix_secs};
@@ -233,18 +234,14 @@ impl Telemetry {
         self.append_json(&evt);
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn record_review_summary(
         &self,
         session: &Session,
         source_session_id: &str,
         outcome: &str,
-        stability_before: f64,
-        stability_after: f64,
-        difficulty_before: f64,
-        difficulty_after: f64,
-        retrievability_at_review: f64,
-        elapsed_days: f64,
+        before: &ReviewState,
+        after: &ReviewState,
+        status_before: &ReviewStatus,
     ) {
         if !self.enabled {
             return;
@@ -255,12 +252,12 @@ impl Telemetry {
             session_id: &session.id,
             source_session_id,
             outcome,
-            stability_before,
-            stability_after,
-            difficulty_before,
-            difficulty_after,
-            retrievability_at_review,
-            elapsed_days,
+            stability_before: before.stability_days,
+            stability_after: after.stability_days,
+            difficulty_before: before.difficulty,
+            difficulty_after: after.difficulty,
+            retrievability_at_review: status_before.retrievability,
+            elapsed_days: status_before.elapsed_days,
             duration_sec: session.total_duration_sec(),
         };
         self.append_json(&evt);

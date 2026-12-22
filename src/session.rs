@@ -1,11 +1,9 @@
 use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::ElenchusError;
-use crate::review::{format_days, ReviewState, ReviewStatus, ReviewTarget};
+use crate::review::{format_days, ReviewOutcome, ReviewState, ReviewTarget};
 use crate::tracks::theory::{CognitiveLevel, Slice, SliceStatus, TheoryState};
 use crate::tracks::{TrackData, TrackKind};
 use crate::util::{format_utc_iso8601, gen_session_id, now_unix_secs};
@@ -68,6 +66,24 @@ pub struct CompletedSession {
 impl CompletedSession {
     pub fn pending_count(&self) -> usize {
         self.sealed.iter().filter(|i| !i.unpacked).count()
+    }
+
+    pub fn apply_review(
+        &mut self,
+        outcome: ReviewOutcome,
+        now_unix: u64,
+        scenarios: &[String],
+        misconceptions: &[String],
+    ) {
+        self.review.record_review(outcome, now_unix);
+        for sc in scenarios {
+            self.review.add_scenario(sc);
+        }
+        for m in misconceptions {
+            if !self.misconceptions.iter().any(|existing| existing == m) {
+                self.misconceptions.push(m.clone());
+            }
+        }
     }
 
     pub fn matches_query(&self, query: &str) -> bool {
@@ -367,6 +383,15 @@ impl Session {
         self.review_of.is_some()
     }
 
+    pub fn reject_if_review(&self, cmd: &str) -> Result<(), ElenchusError> {
+        if self.is_review() {
+            return Err(ElenchusError::InvalidReviewCommand {
+                cmd: cmd.to_string(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn set_topic(&mut self, topic: String) -> Result<(), ElenchusError> {
         let topic = topic.trim().to_string();
         if topic.is_empty() {
@@ -509,359 +534,4 @@ pub fn extract_module_topic(sealed_item: &str) -> String {
         }
     }
     trimmed.to_string()
-}
-
-pub fn resolve_data_dir(explicit: Option<PathBuf>) -> PathBuf {
-    if let Some(dir) = explicit {
-        return dir;
-    }
-    if let Some(env_dir) = std::env::var_os("ELENCHUS_DATA_DIR").filter(|v| !v.is_empty()) {
-        return PathBuf::from(env_dir);
-    }
-    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(xdg).join("elenchus");
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
-            return PathBuf::from(local_app_data).join("elenchus");
-        }
-        if let Some(app_data) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
-            return PathBuf::from(app_data).join("elenchus");
-        }
-        if let Some(user_profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
-            return PathBuf::from(user_profile)
-                .join(".local")
-                .join("share")
-                .join("elenchus");
-        }
-    }
-    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(home)
-            .join(".local")
-            .join("share")
-            .join("elenchus");
-    }
-    std::env::temp_dir().join("elenchus")
-}
-
-#[derive(Debug, Clone)]
-pub struct SessionStore {
-    sessions_dir: PathBuf,
-    history_dir: PathBuf,
-}
-
-impl SessionStore {
-    pub fn new(data_dir: &Path) -> Self {
-        Self {
-            sessions_dir: data_dir.join("sessions"),
-            history_dir: data_dir.join("history"),
-        }
-    }
-
-    fn path_for(&self, id: &str) -> PathBuf {
-        self.sessions_dir.join(format!("{id}.json"))
-    }
-
-    fn history_path_for(&self, id: &str) -> PathBuf {
-        self.history_dir.join(format!("{id}.json"))
-    }
-
-    pub fn ensure_dir(&self) -> Result<(), ElenchusError> {
-        fs::create_dir_all(&self.sessions_dir)?;
-        Ok(())
-    }
-
-    pub fn save_completed(&self, record: &CompletedSession) -> Result<(), ElenchusError> {
-        fs::create_dir_all(&self.history_dir)?;
-        let path = self.history_path_for(&record.id);
-        let tmp = self.history_dir.join(format!(".{}.json.tmp", record.id));
-        let json = serde_json::to_string_pretty(record)?;
-        fs::write(&tmp, json)?;
-        fs::rename(&tmp, &path)?;
-        Ok(())
-    }
-
-    pub fn load_completed(&self, id: &str) -> Result<CompletedSession, ElenchusError> {
-        let path = self.history_path_for(id);
-        if !path.exists() {
-            return Err(ElenchusError::CompletedSessionNotFound { id: id.to_string() });
-        }
-        let raw = fs::read_to_string(&path)?;
-        let record: CompletedSession = serde_json::from_str(&raw)?;
-        Ok(record)
-    }
-
-    pub fn list_completed(&self) -> Result<Vec<CompletedSession>, ElenchusError> {
-        if !self.history_dir.exists() {
-            return Ok(Vec::new());
-        }
-        let mut records = Vec::new();
-        for entry in fs::read_dir(&self.history_dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
-            }
-            if path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n.starts_with('.'))
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            if let Ok(raw) = fs::read_to_string(&path)
-                && let Ok(record) = serde_json::from_str::<CompletedSession>(&raw)
-            {
-                records.push(record);
-            }
-        }
-        records.sort_by(|a, b| {
-            b.completed_at_unix
-                .cmp(&a.completed_at_unix)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        Ok(records)
-    }
-
-    pub fn resolve_unpackable(
-        &self,
-        explicit_id: Option<&str>,
-    ) -> Result<CompletedSession, ElenchusError> {
-        if let Some(id) = explicit_id {
-            return self.load_completed(id);
-        }
-        let records = self.list_completed()?;
-        records
-            .into_iter()
-            .find(|c| c.pending_count() > 0)
-            .ok_or(ElenchusError::NoUnpackableSession)
-    }
-
-    pub fn save(&self, session: &Session) -> Result<(), ElenchusError> {
-        self.ensure_dir()?;
-        let path = self.path_for(&session.id);
-        let tmp = self.sessions_dir.join(format!(".{}.json.tmp", session.id));
-        let json = serde_json::to_string_pretty(session)?;
-        fs::write(&tmp, json)?;
-        fs::rename(&tmp, &path)?;
-        Ok(())
-    }
-
-    pub fn load(&self, id: &str) -> Result<Session, ElenchusError> {
-        let path = self.path_for(id);
-        if !path.exists() {
-            return Err(ElenchusError::SessionNotFound { id: id.to_string() });
-        }
-        let raw = fs::read_to_string(&path)?;
-        let session: Session = serde_json::from_str(&raw)?;
-        Ok(session)
-    }
-
-    pub fn delete(&self, id: &str) -> Result<(), ElenchusError> {
-        let path = self.path_for(id);
-        if path.exists() {
-            fs::remove_file(path)?;
-        }
-        Ok(())
-    }
-
-    pub fn list(&self) -> Result<Vec<Session>, ElenchusError> {
-        if !self.sessions_dir.exists() {
-            return Ok(Vec::new());
-        }
-        let mut sessions = Vec::new();
-        for entry in fs::read_dir(&self.sessions_dir)? {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
-            }
-            if path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n.starts_with('.'))
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            if let Ok(raw) = fs::read_to_string(&path)
-                && let Ok(session) = serde_json::from_str::<Session>(&raw)
-            {
-                sessions.push(session);
-            }
-        }
-        sessions.sort_by(|a, b| {
-            b.updated_at_unix
-                .cmp(&a.updated_at_unix)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        Ok(sessions)
-    }
-
-    /// Resolve a session for commands that require an Active session (unless `allow_paused` is true).
-    pub fn resolve(
-        &self,
-        explicit_id: Option<&str>,
-        allow_paused: bool,
-    ) -> Result<Session, ElenchusError> {
-        if let Some(id) = explicit_id {
-            let s = self.load(id)?;
-            if !allow_paused && s.status == SessionStatus::Paused {
-                return Err(ElenchusError::SessionPaused { id: s.id });
-            }
-            return Ok(s);
-        }
-
-        let all = self.list()?;
-        let active: Vec<Session> = all
-            .into_iter()
-            .filter(|s| s.status == SessionStatus::Active)
-            .collect();
-        match active.len() {
-            0 => Err(ElenchusError::NoActiveSession),
-            1 => Ok(active.into_iter().next().unwrap()),
-            _ => {
-                let ids = active
-                    .iter()
-                    .map(|s| s.id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                Err(ElenchusError::AmbiguousSession { ids })
-            }
-        }
-    }
-
-    /// Resolve a paused session for `resume`.
-    pub fn resolve_paused(&self, explicit_id: Option<&str>) -> Result<Session, ElenchusError> {
-        if let Some(id) = explicit_id {
-            let s = self.load(id)?;
-            if s.status == SessionStatus::Active {
-                return Err(ElenchusError::SessionAlreadyActive { id: s.id });
-            }
-            return Ok(s);
-        }
-
-        let paused: Vec<Session> = self
-            .list()?
-            .into_iter()
-            .filter(|s| s.status == SessionStatus::Paused)
-            .collect();
-        match paused.len() {
-            0 => Err(ElenchusError::NoPausedSession),
-            1 => Ok(paused.into_iter().next().unwrap()),
-            _ => {
-                let ids = paused
-                    .iter()
-                    .map(|s| s.id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                Err(ElenchusError::AmbiguousPausedSession { ids })
-            }
-        }
-    }
-
-    /// Check DSR review status for a single completed session (reusable seam for continuation warm-ups).
-    pub fn check_review_status(
-        &self,
-        id: &str,
-        now_unix: u64,
-    ) -> Result<ReviewStatus, ElenchusError> {
-        let completed = self.load_completed(id)?;
-        Ok(completed.review.status(now_unix))
-    }
-
-    /// List due completed sessions sorted by descending retrievability (closest to 0.85 threshold first).
-    pub fn due_reviews(
-        &self,
-        now_unix: u64,
-    ) -> Result<Vec<(CompletedSession, ReviewStatus)>, ElenchusError> {
-        let mut due: Vec<(CompletedSession, ReviewStatus)> = self
-            .list_completed()?
-            .into_iter()
-            .filter_map(|c| {
-                let status = c.review.status(now_unix);
-                if status.is_due {
-                    Some((c, status))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        due.sort_by(|(a, sa), (b, sb)| {
-            sb.retrievability
-                .total_cmp(&sa.retrievability)
-                .then_with(|| a.review.last_reviewed_at_unix.cmp(&b.review.last_reviewed_at_unix))
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        Ok(due)
-    }
-
-    /// List non-retired, not-yet-due completed sessions sorted by ascending retrievability (soonest due first).
-    pub fn upcoming_reviews(
-        &self,
-        now_unix: u64,
-        limit: usize,
-    ) -> Result<Vec<(CompletedSession, ReviewStatus)>, ElenchusError> {
-        let mut items: Vec<(CompletedSession, ReviewStatus)> = self
-            .list_completed()?
-            .into_iter()
-            .filter_map(|c| {
-                let status = c.review.status(now_unix);
-                if !status.retired && !status.is_due {
-                    Some((c, status))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        items.sort_by(|(a, sa), (b, sb)| {
-            sa.retrievability
-                .total_cmp(&sb.retrievability)
-                .then_with(|| a.review.last_reviewed_at_unix.cmp(&b.review.last_reviewed_at_unix))
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        items.truncate(limit);
-        Ok(items)
-    }
-
-    pub fn active_session_ids(&self) -> Result<Vec<String>, ElenchusError> {
-        Ok(self
-            .list()?
-            .into_iter()
-            .filter(|s| s.status == SessionStatus::Active)
-            .map(|s| s.id)
-            .collect())
-    }
-
-    /// Create a fresh session with a collision-free ID.
-    pub fn create_session(
-        &self,
-        topic: String,
-        track: TrackKind,
-        parent_id: Option<String>,
-        parent_context: Option<ParentContext>,
-    ) -> Result<Session, ElenchusError> {
-        let mut session = Session::new(topic, track, parent_id, parent_context)?;
-        while self.path_for(&session.id).exists() || self.history_path_for(&session.id).exists() {
-            session.id = gen_session_id();
-        }
-        self.save(&session)?;
-        Ok(session)
-    }
-
-    /// Create a standalone cold review session (accepts optional `parent_id` seam for future continuation warm-ups).
-    pub fn create_review_session(
-        &self,
-        completed: &CompletedSession,
-        parent_id: Option<String>,
-    ) -> Result<Session, ElenchusError> {
-        let mut session = Session::new_review(completed, parent_id)?;
-        while self.path_for(&session.id).exists() || self.history_path_for(&session.id).exists() {
-            session.id = gen_session_id();
-        }
-        self.save(&session)?;
-        Ok(session)
-    }
 }

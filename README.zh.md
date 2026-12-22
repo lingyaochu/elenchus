@@ -1,5 +1,7 @@
 # Elenchus
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 [English](README.md) | 中文
 
 > 给自己找点罪受
@@ -18,3 +20,7 @@ Elenchus 不解决那个问题。它只是为了保留人自己思考的自主�
 
 > [!WARNING]
 > 这个项目是我为了自己学习造出来的。除了核心的学习过程流之外，其余部分都是 vibe code 出来的，我甚至没有 review。`standalone-webchat-prompts/` 下的纯提示词版本预计不会再维护，甚至这个项目本身也不会维护。
+
+## 许可协议
+
+本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（`LicenseRef-MITNC-1.0`）。

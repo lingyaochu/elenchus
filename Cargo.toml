@@ -3,6 +3,7 @@ name = "elenchus"
 version = "0.1.0"
 edition = "2024"
 description = "Socratic depth-learning state machine CLI for AI agent harnesses"
+license-file = "LICENSE"
 
 [[bin]]
 name = "elenchus"

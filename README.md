@@ -1,5 +1,7 @@
 # Elenchus
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 English | [中文](README.zh.md)
 
 > Go torture yourself.
@@ -18,3 +20,7 @@ If you only use a regular web chat, you can also copy [standalone-webchat-prompt
 
 > [!WARNING]
 > I built this project for my own learning. Apart from the core learning flow, everything else was vibe-coded. I didn't even review it. The standalone prompts under `standalone-webchat-prompts/` are not expected to be maintained, and the project itself probably won't be maintained either.
+
+## License
+
+Licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`LicenseRef-MITNC-1.0`).

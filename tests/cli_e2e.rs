@@ -708,11 +708,14 @@ fn data_dir_uses_xdg_data_home_and_home_fallback() {
             .exists()
     );
 
-    // 2. Falls back to `$HOME/.local/share/elenchus` when `XDG_DATA_HOME` is unset
+    // 2. Falls back to `$HOME/.local/share/elenchus` when `XDG_DATA_HOME` (and Windows AppData vars) are unset
     let output = Command::new(bin)
         .env("HOME", &fake_home)
         .env_remove("XDG_DATA_HOME")
         .env_remove("ELENCHUS_DATA_DIR")
+        .env_remove("LOCALAPPDATA")
+        .env_remove("APPDATA")
+        .env_remove("USERPROFILE")
         .args(["start", "--topic", "Home Data Topic"])
         .output()
         .expect("failed to run elenchus binary");
@@ -744,6 +747,33 @@ fn data_dir_uses_xdg_data_home_and_home_fallback() {
     assert!(output.status.success());
     let custom_sid = extract_session_id(&String::from_utf8_lossy(&output.stdout));
     assert!(custom_dir.join("sessions").join(format!("{custom_sid}.json")).exists());
+
+    // 4. On Windows, uses `%LOCALAPPDATA%\elenchus` when `ELENCHUS_DATA_DIR` and `XDG_DATA_HOME` are unset
+    #[cfg(target_os = "windows")]
+    {
+        let local_app_data = root.join("local_app_data");
+        fs::create_dir_all(&local_app_data).unwrap();
+        let output = Command::new(bin)
+            .env("LOCALAPPDATA", &local_app_data)
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("ELENCHUS_DATA_DIR")
+            .args(["start", "--topic", "Windows LocalAppData Topic"])
+            .output()
+            .expect("failed to run elenchus binary");
+        assert!(
+            output.status.success(),
+            "start with LOCALAPPDATA failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let win_sid = extract_session_id(&String::from_utf8_lossy(&output.stdout));
+        assert!(
+            local_app_data
+                .join("elenchus")
+                .join("sessions")
+                .join(format!("{win_sid}.json"))
+                .exists()
+        );
+    }
 
     let _ = fs::remove_dir_all(&root);
 }

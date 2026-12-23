@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn embedded_skill_md_has_valid_frontmatter() {
-        assert!(EMBEDDED_SKILL_MD.starts_with("---\n"));
+        assert_eq!(EMBEDDED_SKILL_MD.lines().next(), Some("---"));
         assert!(EMBEDDED_SKILL_MD.contains("name: elenchus"));
     }
 

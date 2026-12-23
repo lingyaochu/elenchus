@@ -14,7 +14,21 @@ Elenchus isn't built for that. It exists to preserve the autonomy of thinking fo
 
 ## Install & Usage
 
-Using this assumes you already have an agent. Paste this repository's link into your agent and ask it how to install and use it.
+Using this assumes you already have an agent. Ask your agent to read this repository's README and install it for you, or run the command below directly:
+
+**Linux / macOS:**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.sh | sh -s -- --harness <harness>
+```
+
+**Windows (PowerShell):**
+
+```powershell
+$env:ELENCHUS_HARNESS="<harness>"; irm https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.ps1 | iex
+```
+
+Supported `<harness>` values: `agents`, `antigravity`, `claude`, `codex`, `deepseek-harness` (`dsh`), `pi` (comma-separated for multiple).
 
 If you only use a regular web chat, you can also copy [standalone-webchat-prompts/prompt.en.md](standalone-webchat-prompts/prompt.en.md) or [standalone-webchat-prompts/prompt.zh.md](standalone-webchat-prompts/prompt.zh.md) directly as a system prompt.
 

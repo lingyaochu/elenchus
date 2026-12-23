@@ -14,7 +14,21 @@ Elenchus 不解决那个问题。它只是为了保留人自己思考的自主�
 
 ## 安装与使用
 
-使用它的前提是你有一个 Agent。直接把这个仓库的链接复制过去，问你的 Agent 如何安装和使用就行。
+使用它的前提是你有一个 Agent。可以让你的 Agent 读取本仓库的 README 帮你安装，或者直接运行下面的命令手动安装：
+
+**Linux / macOS：**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.sh | sh -s -- --harness <harness>
+```
+
+**Windows (PowerShell)：**
+
+```powershell
+$env:ELENCHUS_HARNESS="<harness>"; irm https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.ps1 | iex
+```
+
+支持的 `<harness>`：`agents`、`antigravity`、`claude`、`codex`、`deepseek-harness`（`dsh`）、`pi`（可用逗号指定多个）。
 
 如果只用普通网页对话，也可以直接复制 [standalone-webchat-prompts/prompt.zh.md](standalone-webchat-prompts/prompt.zh.md) 或 [standalone-webchat-prompts/prompt.en.md](standalone-webchat-prompts/prompt.en.md) 作为系统提示词。
 

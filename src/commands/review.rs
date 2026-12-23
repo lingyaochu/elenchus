@@ -137,7 +137,7 @@ pub fn settle_review_pass(
     println!(
         "{}",
         ctx.prompts
-            .render_directive(PromptKey::TheoryReviewFinished, false)
+            .render_directive(PromptKey::TheoryFinished, false)
     );
 
     ctx.maybe_resume_parent(session.parent_id.as_deref())?;

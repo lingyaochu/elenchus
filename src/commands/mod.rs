@@ -69,7 +69,7 @@ impl<'a> AppContext<'a> {
         println!(
             "{}",
             self.prompts.render_directive(
-                session.data.directive_prompt_key(session.is_review()),
+                session.data.directive_prompt_key(),
                 include_principles,
             )
         );

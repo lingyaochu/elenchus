@@ -75,7 +75,8 @@ fn full_lifecycle_with_telemetry_and_cleanup() {
     );
     assert!(ok, "anchor failed: {err}");
     assert!(out.contains("Phase: Guide (B)"));
-    assert!(out.contains("Faded Worked Example Entry"));
+    assert!(out.contains("Cognitive Level: low"));
+    assert!(out.contains("Active Phase: B"));
 
     // 4. Seal an agreed lower-layer prerequisite
     let (ok, out, err) = run_cli(&dir, &["seal", "--item", "Euler's formula"]);
@@ -89,20 +90,21 @@ fn full_lifecycle_with_telemetry_and_cleanup() {
         &["dissonance", "--reason", "Confused frequency with time shift"],
     );
     assert!(ok, "dissonance failed: {err}");
-    assert!(out.contains("Level 0: Paradox"));
+    assert!(out.contains("fail_count=0 [Level 0 (Paradox)]"));
+    assert!(out.contains("Active Phase: D"));
 
     let (ok, out, err) = run_cli(&dir, &["fail"]);
     assert!(ok, "fail 1 failed: {err}");
-    assert!(out.contains("Level 1 Scaffolding"));
+    assert!(out.contains("fail_count=1 [Level 1 (Concrete/Analogy)]"));
 
     let (ok, out, err) = run_cli(&dir, &["fail"]);
     assert!(ok, "fail 2 failed: {err}");
-    assert!(out.contains("Level 2+ Scaffolding"));
+    assert!(out.contains("fail_count=2 [Level 2 (Decompose + Partial Clue)]"));
 
     let (ok, out, err) = run_cli(&dir, &["resolve", "--level", "medium"]);
     assert!(ok, "resolve failed: {err}");
     assert!(out.contains("Phase: Guide (B)"));
-    assert!(out.contains("Pure Active Generation"));
+    assert!(out.contains("Cognitive Level: medium"));
 
     // 6. Reject entering Verify while pending slices remain
     let (ok, _, err) = run_cli(&dir, &["advance", "--complete", "1", "--verify-count", "2"]);
@@ -864,7 +866,7 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
     assert!(out.contains(&format!("Mode: Cold Review (source session: {id_a})")));
     assert!(out.contains("Previously Tested Scenarios"));
     assert!(out.contains("Fair coin vs biased coin expected bits"));
-    assert!(out.contains("Cold Review: Standalone Closed-World Verification"));
+    assert!(out.contains("Active Phase: C"));
     let rev_sid = extract_session_id(&out);
 
     let (ok, _, err) = run_cli(&dir, &["seal", "--item", "Should not work"]);

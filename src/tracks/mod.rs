@@ -53,9 +53,9 @@ impl TrackData {
         }
     }
 
-    pub fn directive_prompt_key(&self, is_review: bool) -> PromptKey {
+    pub fn directive_prompt_key(&self) -> PromptKey {
         match self {
-            Self::Theory(t) => t.directive_prompt_key(is_review),
+            Self::Theory(t) => t.directive_prompt_key(),
         }
     }
 

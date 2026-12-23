@@ -661,36 +661,14 @@ impl TheoryState {
         Ok(())
     }
 
-    pub fn directive_prompt_key(&self, is_review: bool) -> PromptKey {
+    pub fn directive_prompt_key(&self) -> PromptKey {
         match self.phase {
             Phase::Probe => PromptKey::TheoryStateA,
-            Phase::Guide => match self.cognitive_level {
-                CognitiveLevel::Low => PromptKey::TheoryStateBLow,
-                _ => PromptKey::TheoryStateB,
-            },
-            Phase::Verify => {
-                if is_review {
-                    PromptKey::TheoryReviewVerify
-                } else {
-                    PromptKey::TheoryStateC
-                }
-            }
-            Phase::Dissonance => {
-                let count = self.dissonance.as_ref().map(|d| d.fail_count).unwrap_or(0);
-                match count {
-                    0 => PromptKey::TheoryStateD0,
-                    1 => PromptKey::TheoryStateD1,
-                    _ => PromptKey::TheoryStateD2,
-                }
-            }
+            Phase::Guide => PromptKey::TheoryStateB,
+            Phase::Verify => PromptKey::TheoryStateC,
+            Phase::Dissonance => PromptKey::TheoryStateD,
             Phase::Consolidate => PromptKey::TheoryStateE,
-            Phase::Finished => {
-                if is_review {
-                    PromptKey::TheoryReviewFinished
-                } else {
-                    PromptKey::TheoryFinished
-                }
-            }
+            Phase::Finished => PromptKey::TheoryFinished,
         }
     }
 
@@ -820,7 +798,7 @@ mod tests {
     #[test]
     fn full_happy_path_and_dissonance_return_stack() {
         let mut st = TheoryState::new_probe();
-        assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateA);
+        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateA);
 
         // Cannot finish from Probe
         assert!(matches!(st.finish(), Err(ElenchusError::InvalidPhase { .. })));
@@ -832,7 +810,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(st.phase, Phase::Guide);
-        assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateBLow);
+        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateB);
 
         // Reject entering Verify while pending slices remain
         assert!(matches!(
@@ -844,17 +822,17 @@ mod tests {
         st.enter_dissonance("Confused force with velocity".into(), false)
             .unwrap();
         assert_eq!(st.phase, Phase::Dissonance);
-        assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateD0);
+        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateD);
         assert_eq!(st.misconceptions, vec!["Confused force with velocity"]);
 
         assert_eq!(st.record_dissonance_fail(false).unwrap(), 1);
-        assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateD1);
+        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateD);
         assert_eq!(st.record_dissonance_fail(false).unwrap(), 2);
-        assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateD2);
+        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateD);
 
         let returned = st.resolve_dissonance(Some(CognitiveLevel::Medium), false).unwrap();
         assert_eq!(returned, Phase::Guide);
-        assert_eq!(st.directive_prompt_key(false), PromptKey::TheoryStateB);
+        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateB);
 
         // Complete #1, prune #2 (leap), complete #3 and enter C with 2 checks
         st.advance(&[1, 3], &[2], None, Some(2)).unwrap();

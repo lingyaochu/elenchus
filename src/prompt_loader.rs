@@ -5,16 +5,11 @@ pub enum PromptKey {
     CommonPrinciples,
     CommonRedlines,
     TheoryStateA,
-    TheoryStateBLow,
     TheoryStateB,
     TheoryStateC,
-    TheoryReviewVerify,
-    TheoryStateD0,
-    TheoryStateD1,
-    TheoryStateD2,
+    TheoryStateD,
     TheoryStateE,
     TheoryFinished,
-    TheoryReviewFinished,
 }
 
 impl PromptKey {
@@ -23,16 +18,11 @@ impl PromptKey {
             Self::CommonPrinciples => "common/principles.md",
             Self::CommonRedlines => "common/redlines.md",
             Self::TheoryStateA => "theory/state_a_probe.md",
-            Self::TheoryStateBLow => "theory/state_b_guide_low.md",
             Self::TheoryStateB => "theory/state_b_guide.md",
             Self::TheoryStateC => "theory/state_c_verify.md",
-            Self::TheoryReviewVerify => "theory/review_verify.md",
-            Self::TheoryStateD0 => "theory/state_d_level0.md",
-            Self::TheoryStateD1 => "theory/state_d_level1.md",
-            Self::TheoryStateD2 => "theory/state_d_level2.md",
+            Self::TheoryStateD => "theory/state_d_dissonance.md",
             Self::TheoryStateE => "theory/state_e_consolidate.md",
             Self::TheoryFinished => "theory/finished.md",
-            Self::TheoryReviewFinished => "theory/review_finished.md",
         }
     }
 
@@ -41,16 +31,11 @@ impl PromptKey {
             Self::CommonPrinciples => include_str!("../prompts/common/principles.md"),
             Self::CommonRedlines => include_str!("../prompts/common/redlines.md"),
             Self::TheoryStateA => include_str!("../prompts/theory/state_a_probe.md"),
-            Self::TheoryStateBLow => include_str!("../prompts/theory/state_b_guide_low.md"),
             Self::TheoryStateB => include_str!("../prompts/theory/state_b_guide.md"),
             Self::TheoryStateC => include_str!("../prompts/theory/state_c_verify.md"),
-            Self::TheoryReviewVerify => include_str!("../prompts/theory/review_verify.md"),
-            Self::TheoryStateD0 => include_str!("../prompts/theory/state_d_level0.md"),
-            Self::TheoryStateD1 => include_str!("../prompts/theory/state_d_level1.md"),
-            Self::TheoryStateD2 => include_str!("../prompts/theory/state_d_level2.md"),
+            Self::TheoryStateD => include_str!("../prompts/theory/state_d_dissonance.md"),
             Self::TheoryStateE => include_str!("../prompts/theory/state_e_consolidate.md"),
             Self::TheoryFinished => include_str!("../prompts/theory/finished.md"),
-            Self::TheoryReviewFinished => include_str!("../prompts/theory/review_finished.md"),
         }
     }
 }
@@ -102,16 +87,11 @@ mod tests {
             PromptKey::CommonPrinciples,
             PromptKey::CommonRedlines,
             PromptKey::TheoryStateA,
-            PromptKey::TheoryStateBLow,
             PromptKey::TheoryStateB,
             PromptKey::TheoryStateC,
-            PromptKey::TheoryReviewVerify,
-            PromptKey::TheoryStateD0,
-            PromptKey::TheoryStateD1,
-            PromptKey::TheoryStateD2,
+            PromptKey::TheoryStateD,
             PromptKey::TheoryStateE,
             PromptKey::TheoryFinished,
-            PromptKey::TheoryReviewFinished,
         ];
         for key in keys {
             assert!(!loader.load(key).trim().is_empty(), "{key:?} was empty");

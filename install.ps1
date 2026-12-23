@@ -39,7 +39,7 @@ if ($Arch -notin @('AMD64', 'x86_64')) {
 }
 
 $Target = 'x86_64-pc-windows-msvc'
-$Archive = "elenchus-$Target.zip"
+$Asset = "elenchus-$Target.exe"
 
 if ($env:ELENCHUS_RELEASE_BASE_URL) {
     $BaseUrl = $env:ELENCHUS_RELEASE_BASE_URL.TrimEnd('/')
@@ -54,11 +54,11 @@ $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("elenchus-install-" + [Gu
 New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
 
 try {
-    $ArchivePath = Join-Path $TmpDir $Archive
+    $AssetPath = Join-Path $TmpDir $Asset
     $SumsPath = Join-Path $TmpDir 'SHA256SUMS.txt'
 
-    Write-Host "Downloading $Archive..."
-    Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/$Archive" -OutFile $ArchivePath
+    Write-Host "Downloading $Asset..."
+    Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/$Asset" -OutFile $AssetPath
     Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/SHA256SUMS.txt" -OutFile $SumsPath
 
     $ExpectedSha = $null
@@ -66,27 +66,24 @@ try {
         $parts = $line.Trim() -split '\s+', 2
         if ($parts.Length -eq 2) {
             $name = $parts[1].TrimStart('*')
-            if ($name -eq $Archive) {
+            if ($name -eq $Asset) {
                 $ExpectedSha = $parts[0].ToLowerInvariant()
                 break
             }
         }
     }
     if (-not $ExpectedSha) {
-        throw "Checksum entry for $Archive not found in SHA256SUMS.txt"
+        throw "Checksum entry for $Asset not found in SHA256SUMS.txt"
     }
 
-    $ActualSha = (Get-FileHash -Path $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $ActualSha = (Get-FileHash -Path $AssetPath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($ActualSha -ne $ExpectedSha) {
-        throw "SHA256 mismatch for $Archive`n  expected: $ExpectedSha`n  actual:   $ActualSha"
+        throw "SHA256 mismatch for $Asset`n  expected: $ExpectedSha`n  actual:   $ActualSha"
     }
-
-    $ExtractDir = Join-Path $TmpDir 'extract'
-    Expand-Archive -Path $ArchivePath -DestinationPath $ExtractDir -Force
 
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
     $BinPath = Join-Path $InstallDir 'elenchus.exe'
-    Move-Item -Path (Join-Path $ExtractDir 'elenchus.exe') -Destination $BinPath -Force
+    Move-Item -Path $AssetPath -Destination $BinPath -Force
 
     Write-Host "Installed: $BinPath"
 

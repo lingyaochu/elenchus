@@ -10,8 +10,8 @@ usage() {
 Install prebuilt elenchus CLI (and optionally install its agent skill).
 
 Usage:
-  curl -fsSL https://github.com/lingyaochu/elenchus/releases/latest/download/install.sh | sh
-  curl -fsSL https://github.com/lingyaochu/elenchus/releases/latest/download/install.sh | sh -s -- --harness antigravity
+  curl -fsSL https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.sh | sh -s -- --harness antigravity
 
 Options:
   --version <vX.Y.Z>     Install a specific release tag (default: latest)
@@ -113,7 +113,7 @@ sha256_file() {
 }
 
 TARGET="$(detect_target)"
-ARCHIVE="elenchus-${TARGET}.tar.gz"
+ASSET="elenchus-${TARGET}"
 
 if [ -n "${ELENCHUS_RELEASE_BASE_URL:-}" ]; then
   BASE_URL="${ELENCHUS_RELEASE_BASE_URL}"
@@ -133,27 +133,26 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "Downloading ${ARCHIVE}..."
-download "${BASE_URL}/${ARCHIVE}" "${TMP_DIR}/${ARCHIVE}"
+echo "Downloading ${ASSET}..."
+download "${BASE_URL}/${ASSET}" "${TMP_DIR}/${ASSET}"
 download "${BASE_URL}/SHA256SUMS.txt" "${TMP_DIR}/SHA256SUMS.txt"
 
-EXPECTED_SHA="$(awk -v name="$ARCHIVE" '$2 == name || $2 == "*" name { print $1; exit }' "${TMP_DIR}/SHA256SUMS.txt")"
+EXPECTED_SHA="$(awk -v name="$ASSET" '$2 == name || $2 == "*" name { print $1; exit }' "${TMP_DIR}/SHA256SUMS.txt")"
 if [ -z "$EXPECTED_SHA" ]; then
-  echo "Error: checksum entry for ${ARCHIVE} not found in SHA256SUMS.txt" >&2
+  echo "Error: checksum entry for ${ASSET} not found in SHA256SUMS.txt" >&2
   exit 1
 fi
-ACTUAL_SHA="$(sha256_file "${TMP_DIR}/${ARCHIVE}")"
+ACTUAL_SHA="$(sha256_file "${TMP_DIR}/${ASSET}")"
 if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-  echo "Error: SHA256 mismatch for ${ARCHIVE}" >&2
+  echo "Error: SHA256 mismatch for ${ASSET}" >&2
   echo "  expected: ${EXPECTED_SHA}" >&2
   echo "  actual:   ${ACTUAL_SHA}" >&2
   exit 1
 fi
 
-tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}"
 mkdir -p "${INSTALL_DIR}"
 TMP_BIN="${INSTALL_DIR}/elenchus.tmp.$$"
-cp "${TMP_DIR}/elenchus" "${TMP_BIN}"
+cp "${TMP_DIR}/${ASSET}" "${TMP_BIN}"
 chmod 755 "${TMP_BIN}"
 mv -f "${TMP_BIN}" "${INSTALL_DIR}/elenchus"
 

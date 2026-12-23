@@ -980,3 +980,116 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn run_cli_with_home(home: &Path, args: &[&str]) -> (bool, String, String) {
+    let bin = env!("CARGO_BIN_EXE_elenchus");
+    let output = Command::new(bin)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .args(args)
+        .output()
+        .expect("failed to run elenchus binary");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+#[test]
+fn skill_install_and_uninstall_harness_routing_and_dedup() {
+    let home = temp_data_dir("skill_install");
+    let expected_skill = fs::read_to_string("skills/elenchus/SKILL.md").unwrap();
+
+    // 1. Strict requirement: omitting both --harness and --dir must fail
+    let (ok, _, err) = run_cli_with_home(&home, &["skill-install"]);
+    assert!(!ok, "skill-install without target should fail");
+    assert!(err.contains("--harness") && err.contains("--dir"));
+
+    let (ok, _, err) = run_cli_with_home(&home, &["skill-uninstall"]);
+    assert!(!ok, "skill-uninstall without target should fail");
+    assert!(err.contains("--harness") && err.contains("--dir"));
+
+    // 2. All .agents-capable harnesses install ONLY to ~/.agents/skills/elenchus (deduplicated)
+    let (ok, out, err) = run_cli_with_home(
+        &home,
+        &[
+            "skill-install",
+            "--harness",
+            "codex,antigravity,deepseek-harness,dsh,pi",
+        ],
+    );
+    assert!(ok, "skill-install failed: {err}");
+    assert_eq!(out.lines().count(), 1, "expected 1 deduplicated line: {out}");
+    let agents_skill = home.join(".agents").join("skills").join("elenchus").join("SKILL.md");
+    assert_eq!(fs::read_to_string(&agents_skill).unwrap(), expected_skill);
+    assert!(!home.join(".codex").exists());
+    assert!(!home.join(".gemini").exists());
+    assert!(!home.join(".dsh").exists());
+    assert!(!home.join(".pi").exists());
+    assert!(!home.join(".claude").exists());
+
+    // 3. Claude does not scan ~/.agents/skills and installs to ~/.claude/skills/elenchus
+    let (ok, out, err) = run_cli_with_home(&home, &["skill-install", "--harness", "claude"]);
+    assert!(ok, "claude skill-install failed: {err}");
+    assert!(out.contains("(claude)"));
+    let claude_skill = home.join(".claude").join("skills").join("elenchus").join("SKILL.md");
+    assert_eq!(fs::read_to_string(&claude_skill).unwrap(), expected_skill);
+
+    // 4. Custom --dir installs under <dir>/elenchus/SKILL.md
+    let custom_root = home.join("custom_skills");
+    let (ok, out, err) = run_cli_with_home(
+        &home,
+        &["skill-install", "--dir", custom_root.to_str().unwrap()],
+    );
+    assert!(ok, "custom dir skill-install failed: {err}");
+    assert!(out.contains("(--dir)"));
+    let custom_skill = custom_root.join("elenchus").join("SKILL.md");
+    assert_eq!(fs::read_to_string(&custom_skill).unwrap(), expected_skill);
+
+    // 5. Shadow warning when legacy harness-specific copy already exists
+    let legacy_agy = home
+        .join(".gemini")
+        .join("config")
+        .join("skills")
+        .join("elenchus")
+        .join("SKILL.md");
+    fs::create_dir_all(legacy_agy.parent().unwrap()).unwrap();
+    fs::write(&legacy_agy, "stale").unwrap();
+    let (ok, _, err) = run_cli_with_home(&home, &["skill-install", "--harness", "antigravity"]);
+    assert!(ok, "antigravity reinstall failed: {err}");
+    assert!(
+        err.contains("Warning:") && err.contains("may shadow"),
+        "expected shadow warning, got: {err}"
+    );
+
+    // 6. Uninstall removes SKILL.md and empty dir, but preserves unrelated files
+    let extra_file = custom_root.join("elenchus").join("notes.txt");
+    fs::write(&extra_file, "keep me").unwrap();
+
+    let (ok, out, err) = run_cli_with_home(
+        &home,
+        &[
+            "skill-uninstall",
+            "--harness",
+            "codex,claude",
+            "--dir",
+            custom_root.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "skill-uninstall failed: {err}");
+    assert!(out.contains("Removed:"));
+    assert!(!agents_skill.exists());
+    assert!(!agents_skill.parent().unwrap().exists());
+    assert!(!claude_skill.exists());
+    assert!(!claude_skill.parent().unwrap().exists());
+    assert!(!custom_skill.exists());
+    assert!(extra_file.exists(), "uninstall must not delete unrelated files");
+
+    // 7. Re-running uninstall is idempotent
+    let (ok, out, err) = run_cli_with_home(&home, &["skill-uninstall", "--harness", "claude"]);
+    assert!(ok, "idempotent uninstall failed: {err}");
+    assert!(out.contains("Not installed:"));
+
+    let _ = fs::remove_dir_all(&home);
+}

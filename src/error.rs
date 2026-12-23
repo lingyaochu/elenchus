@@ -84,6 +84,9 @@ pub enum ElenchusError {
     #[error("Empty input for `{field}` is not allowed.")]
     EmptyField { field: &'static str },
 
+    #[error("Could not determine home directory (set `HOME` or `USERPROFILE`, or pass `--dir <skills-dir>`).")]
+    HomeDirNotFound,
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
@@ -120,6 +123,7 @@ impl ElenchusError {
             Self::InvalidReviewCommand { .. } => "INVALID_REVIEW_COMMAND",
             Self::ConflictingFlags { .. } => "CONFLICTING_FLAGS",
             Self::EmptyField { .. } => "EMPTY_FIELD",
+            Self::HomeDirNotFound => "HOME_DIR_NOT_FOUND",
             Self::Io(_) => "IO_ERROR",
             Self::Json(_) => "JSON_ERROR",
         }

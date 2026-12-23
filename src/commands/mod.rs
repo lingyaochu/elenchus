@@ -2,6 +2,7 @@ pub mod flow;
 pub mod inspect;
 pub mod lifecycle;
 pub mod review;
+pub mod skill;
 
 use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::PromptLoader;

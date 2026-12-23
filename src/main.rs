@@ -3,11 +3,12 @@ mod commands;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use commands::{flow, inspect, lifecycle, review, AppContext, ErrorContext};
+use commands::{flow, inspect, lifecycle, review, skill as skill_cmd, AppContext, ErrorContext};
 use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::PromptLoader;
+use elenchus::skill::Harness;
 use elenchus::store::{resolve_data_dir, SessionStore};
 use elenchus::telemetry::{AbortReason, Telemetry};
 use elenchus::tracks::theory::CognitiveLevel;
@@ -44,6 +45,17 @@ struct Cli {
 pub enum VerifyResult {
     Pass,
     Fail,
+}
+
+#[derive(Debug, Args)]
+#[group(id = "skill_target", required = true, multiple = true)]
+struct SkillTargetArgs {
+    /// Target agent harness(es); repeatable or comma-separated (required unless --dir is passed)
+    #[arg(long, value_enum, value_delimiter = ',', num_args = 1.., group = "skill_target")]
+    harness: Vec<Harness>,
+    /// Custom skills root directory (installs/removes `<dir>/elenchus/SKILL.md`)
+    #[arg(long, num_args = 1.., group = "skill_target")]
+    dir: Vec<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -180,6 +192,10 @@ enum Command {
         #[arg(long, value_enum)]
         reason: Option<AbortReason>,
     },
+    /// Install the embedded Elenchus skill into the specified agent harness(es) or skills directory
+    SkillInstall(SkillTargetArgs),
+    /// Uninstall the Elenchus skill from the specified agent harness(es) or skills directory
+    SkillUninstall(SkillTargetArgs),
 }
 
 impl Command {
@@ -204,6 +220,8 @@ impl Command {
             Self::Resume => "resume",
             Self::Finish { .. } => "finish",
             Self::Abort { .. } => "abort",
+            Self::SkillInstall(_) => "skill-install",
+            Self::SkillUninstall(_) => "skill-uninstall",
         }
     }
 }
@@ -252,11 +270,35 @@ fn dispatch(cmd: &Command, ctx: &mut AppContext<'_>) -> Result<(), ElenchusError
         Command::Resume => lifecycle::resume(ctx),
         Command::Finish { summary } => lifecycle::finish(ctx, summary),
         Command::Abort { reason } => lifecycle::abort(ctx, *reason),
+        Command::SkillInstall(_) | Command::SkillUninstall(_) => unreachable!(),
     }
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+
+    match &cli.command {
+        Command::SkillInstall(args) => {
+            return match skill_cmd::install(&args.harness, &args.dir) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("Error [{}]: {}", err.code(), err);
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Command::SkillUninstall(args) => {
+            return match skill_cmd::uninstall(&args.harness, &args.dir) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("Error [{}]: {}", err.code(), err);
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        _ => {}
+    }
+
     let data_dir = resolve_data_dir(cli.data_dir.clone());
     let store = SessionStore::new(&data_dir);
     let telemetry = Telemetry::new(&data_dir, cli.no_telemetry);

@@ -3,7 +3,8 @@
     clippy::expect_used,
     clippy::panic,
     clippy::too_many_lines,
-    clippy::cognitive_complexity
+    clippy::cognitive_complexity,
+    reason = "property tests allow panicking assertions and multi-branch state-machine harnesses"
 )]
 
 use std::collections::HashSet;
@@ -150,7 +151,10 @@ fn arb_action() -> impl Strategy<Value = Action> {
 }
 
 /// Keeps the error code so invariants can classify rejections without parsing messages.
-#[allow(clippy::needless_pass_by_value)] // adapter for `map_err`
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "function pointer adapter for Result::map_err"
+)]
 fn describe(e: ElenchusError) -> String {
     format!("{}: {e}", e.code())
 }

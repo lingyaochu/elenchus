@@ -3,7 +3,8 @@
     clippy::expect_used,
     clippy::panic,
     clippy::too_many_lines,
-    clippy::cognitive_complexity
+    clippy::cognitive_complexity,
+    reason = "integration tests allow panicking assertions and long end-to-end scenarios"
 )]
 
 use std::fs;

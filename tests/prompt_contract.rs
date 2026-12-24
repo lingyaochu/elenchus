@@ -3,16 +3,28 @@
 //! the real binary's `--help`, and every advertised `Allowed Next Commands` entry likewise.
 //! Code spans that are not command references (labels, math such as `O(n)`) are not checked.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "contract tests use panicking assertions"
+)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
 use elenchus::prompt_loader::{PromptKey, PromptLoader};
-use elenchus::session::Session;
+use elenchus::session::{ParentContext, Session};
 use elenchus::skill::EMBEDDED_SKILL_MD;
 use elenchus::tracks::TrackKind;
 use elenchus::tracks::theory::{CognitiveLevel, VerifyAttempt};
+
+/// CLI subcommands for human setup/maintenance rather than the agent runtime loop.
+/// Every other subcommand in `elenchus --help` must be documented in `SKILL.md`.
+const HUMAN_ONLY_COMMANDS: &[&str] = &["skill-install", "skill-uninstall"];
+
+/// Cross-phase session commands documented globally rather than in every phase's `Next CLI Action`.
+const UNIVERSAL_SESSION_COMMANDS: &[&str] = &["seal", "subsession", "pause", "abort", "status"];
 
 fn help(args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_elenchus"))
@@ -107,6 +119,18 @@ fn check_span(span: &str, help: &BTreeMap<String, String>) -> Result<(), String>
     Ok(())
 }
 
+/// Extracts the subcommand name if `span` references a known CLI subcommand.
+fn referenced_subcommand<'a>(span: &'a str, help: &BTreeMap<String, String>) -> Option<&'a str> {
+    let mut tokens = span.split_whitespace();
+    let first = tokens.next()?;
+    let cmd = if first == "elenchus" {
+        tokens.next()?
+    } else {
+        first
+    };
+    help.contains_key(cmd).then_some(cmd)
+}
+
 #[test]
 fn prompt_command_references_match_the_cli() {
     let help = subcommand_help();
@@ -129,30 +153,146 @@ fn prompt_command_references_match_the_cli() {
 }
 
 #[test]
-fn allowed_commands_are_real_subcommands() {
+fn skill_md_covers_all_agent_subcommands() {
     let help = subcommand_help();
-    let mut s = Session::new("Entropy", TrackKind::Theory, None, None).unwrap();
-    let mut sessions = vec![s.clone()];
+
+    for &excluded in HUMAN_ONLY_COMMANDS {
+        assert!(
+            help.contains_key(excluded),
+            "stale HUMAN_ONLY_COMMANDS entry `{excluded}` is not in `elenchus --help`"
+        );
+    }
+
+    let documented: BTreeSet<&str> = code_spans(EMBEDDED_SKILL_MD)
+        .into_iter()
+        .filter_map(|span| {
+            let mut tokens = span.split_whitespace();
+            (tokens.next() == Some("elenchus")).then(|| tokens.next())?
+        })
+        .collect();
+
+    let missing: Vec<&str> = help
+        .keys()
+        .map(String::as_str)
+        .filter(|cmd| !HUMAN_ONLY_COMMANDS.contains(cmd) && !documented.contains(cmd))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "CLI subcommand(s) missing from SKILL.md (document them or add to HUMAN_ONLY_COMMANDS): {}",
+        missing.join(", ")
+    );
+}
+
+fn push_dissonance_ladder(
+    samples: &mut Vec<(String, Session)>,
+    prefix: &str,
+    mut session: Session,
+) {
+    samples.push((format!("{prefix} fail=0"), session.clone()));
+    for fail in 1..=3 {
+        session.record_dissonance_fail().unwrap();
+        samples.push((format!("{prefix} fail={fail}"), session.clone()));
+    }
+}
+
+fn active_state_samples() -> Vec<(String, Session)> {
+    let mut samples = Vec::new();
+
+    let probe = Session::new("Entropy", TrackKind::Theory, None, None).unwrap();
+    samples.push(("A (probe)".into(), probe.clone()));
+
+    let unpacked_ctx = ParentContext {
+        from_session_id: "parent-1".into(),
+        from_topic: "Information".into(),
+        from_summary: "Surprise scales with -log p.".into(),
+        interface: "Entropy: expected surprise".into(),
+    };
+    let unpacked = Session::new("Entropy", TrackKind::Theory, None, Some(unpacked_ctx)).unwrap();
+    samples.push(("A (unpacked)".into(), unpacked));
+
+    let mut low_b = probe.clone();
+    low_b
+        .anchor(CognitiveLevel::Low, None, &["Surprise".into()], &[])
+        .unwrap();
+    samples.push(("B (low)".into(), low_b));
+
+    let mut s = probe;
     s.anchor(CognitiveLevel::Medium, None, &["Surprise".into()], &[])
         .unwrap();
-    sessions.push(s.clone());
+    samples.push(("B (medium)".into(), s.clone()));
+
     s.enter_dissonance("Confused bits with nats").unwrap();
-    sessions.push(s.clone());
+    push_dissonance_ladder(&mut samples, "D (normal)", s.clone());
     s.resolve_dissonance(None).unwrap();
-    s.advance(&[1], &[], None, Some(1)).unwrap();
-    sessions.push(s.clone());
+
+    s.advance(&[1], &[], None, Some(2)).unwrap();
+    samples.push(("C (slot 1)".into(), s.clone()));
     let pass = VerifyAttempt::Pass {
         scenario: Some("Biased coin"),
         hard: false,
     };
     s.verify(pass).unwrap();
-    sessions.push(s.clone());
-    let review = Session::new_review(&s.finish("Entropy bounds code length.").unwrap()).unwrap();
-    sessions.push(review);
+    samples.push(("C (slot 2)".into(), s.clone()));
+    s.verify(VerifyAttempt::Pass {
+        scenario: Some("Uniform die"),
+        hard: false,
+    })
+    .unwrap();
+    samples.push(("E (consolidate)".into(), s.clone()));
 
-    for session in &sessions {
-        for cmd in session.allowed_commands() {
-            assert!(help.contains_key(cmd), "`{cmd}` is not a subcommand");
+    let completed = s.finish("Entropy bounds code length.").unwrap();
+    let mut review = Session::new_review(&completed).unwrap();
+    samples.push(("C (cold review)".into(), review.clone()));
+
+    review
+        .verify(VerifyAttempt::Fail {
+            reason: Some("Forgot log base"),
+        })
+        .unwrap();
+    push_dissonance_ladder(&mut samples, "D (cold review)", review);
+
+    samples
+}
+
+#[test]
+fn rendered_directives_and_allowed_commands_stay_in_sync() {
+    let help = subcommand_help();
+    let loader = PromptLoader::new(None);
+    let mut problems = Vec::new();
+
+    for (label, session) in active_state_samples() {
+        let allowed = session.allowed_commands();
+        for &cmd in &allowed {
+            if !help.contains_key(cmd) {
+                problems.push(format!("{label}: allowed command `{cmd}` is not in CLI"));
+            }
+        }
+
+        let turn = session.render_turn(&loader, true);
+        let (_, directive) = turn
+            .split_once("=== DIRECTIVE ===")
+            .expect("render_turn must include DIRECTIVE section");
+        let referenced: BTreeSet<&str> = code_spans(directive)
+            .into_iter()
+            .filter_map(|span| referenced_subcommand(span, &help))
+            .collect();
+
+        for &cmd in &referenced {
+            if !allowed.contains(&cmd) {
+                problems.push(format!(
+                    "{label}: directive references disallowed command `{cmd}` (allowed: {})",
+                    allowed.join(", ")
+                ));
+            }
+        }
+        for &cmd in &allowed {
+            if !UNIVERSAL_SESSION_COMMANDS.contains(&cmd) && !referenced.contains(cmd) {
+                problems.push(format!(
+                    "{label}: phase command `{cmd}` is missing from rendered directive"
+                ));
+            }
         }
     }
+
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

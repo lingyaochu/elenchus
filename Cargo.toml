@@ -38,6 +38,7 @@ dbg_macro = "warn"
 exit = "warn"
 cognitive_complexity = "warn"
 wildcard_enum_match_arm = "warn"
+allow_attributes_without_reason = "warn"
 
 # Noisy pedantic lints for an internal CLI binary.
 missing_errors_doc = "allow"

@@ -896,6 +896,11 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
     assert!(!ok);
     assert!(err.contains("ACTIVE_SESSION_EXISTS"));
 
+    // Conflicting review mode flags are rejected by clap at parse time
+    let (ok, _, err) = run_cli(&dir, &["review", "--id", &id_a, "--retire", &id_b]);
+    assert!(!ok);
+    assert!(err.contains("cannot be used with"));
+
     // Retire/unretire still works even while another session is active
     let (ok, out, err) = run_cli(&dir, &["review", "--retire", &id_b]);
     assert!(ok, "retire failed: {err}");

@@ -100,9 +100,6 @@ pub enum ElenchusError {
     #[error("Command `{cmd}` is not available in a cold review session.")]
     InvalidReviewCommand { cmd: String },
 
-    #[error("{msg}")]
-    ConflictingFlags { msg: String },
-
     #[error("Empty input for `{field}` is not allowed.")]
     EmptyField { field: &'static str },
 
@@ -145,7 +142,6 @@ impl ElenchusError {
             Self::MissingScenario => "MISSING_SCENARIO",
             Self::ActiveSessionExists { .. } => "ACTIVE_SESSION_EXISTS",
             Self::InvalidReviewCommand { .. } => "INVALID_REVIEW_COMMAND",
-            Self::ConflictingFlags { .. } => "CONFLICTING_FLAGS",
             Self::EmptyField { .. } => "EMPTY_FIELD",
             Self::HomeDirNotFound => "HOME_DIR_NOT_FOUND",
             Self::Io(_) => "IO_ERROR",

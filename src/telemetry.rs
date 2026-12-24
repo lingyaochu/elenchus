@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use clap::ValueEnum;
 use serde::Serialize;
 
-use crate::review::{ReviewState, ReviewStatus};
+use crate::review::ReviewState;
 use crate::session::{CompletedSession, Session};
 use crate::tracks::theory::{PremiseKind, SliceStatus};
 use crate::util::{format_utc_iso8601, now_unix_secs};
@@ -24,6 +24,14 @@ pub enum AbortReason {
     AlreadyKnew,
     Forgotten,
     Other,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Transition<'a> {
+    pub cmd: &'a str,
+    pub from_phase: &'a str,
+    pub to_phase: &'a str,
+    pub elapsed_sec: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -120,14 +128,7 @@ impl Telemetry {
         }
     }
 
-    pub fn record_transition(
-        &self,
-        session: &Session,
-        cmd: &str,
-        from_phase: &str,
-        to_phase: &str,
-        elapsed_sec: u64,
-    ) {
+    pub fn record_transition(&self, session: &Session, transition: Transition<'_>) {
         if !self.enabled {
             return;
         }
@@ -137,10 +138,10 @@ impl Telemetry {
             session_id: &session.id,
             parent_id: session.parent_id.as_deref(),
             track: session.track.to_string(),
-            cmd,
-            from_phase,
-            to_phase,
-            elapsed_sec,
+            cmd: transition.cmd,
+            from_phase: transition.from_phase,
+            to_phase: transition.to_phase,
+            elapsed_sec: transition.elapsed_sec,
         };
         self.append_json(&evt);
     }
@@ -155,7 +156,7 @@ impl Telemetry {
         if !self.enabled {
             return;
         }
-        let theory = &session.theory;
+        let theory = session.theory();
         let slices_planned = theory.slices.len();
         let slices_completed = theory
             .slices
@@ -238,14 +239,15 @@ impl Telemetry {
         completed: &CompletedSession,
         outcome: &str,
         before: &ReviewState,
-        status_before: &ReviewStatus,
     ) {
         if !self.enabled {
             return;
         }
+        let now = now_unix_secs();
+        let status_before = before.status(now);
         let evt = ReviewSummaryEvent {
             event: "review_summary",
-            ts: format_utc_iso8601(now_unix_secs()),
+            ts: format_utc_iso8601(now),
             session_id: &session.id,
             source_session_id: &completed.id,
             outcome,

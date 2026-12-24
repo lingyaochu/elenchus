@@ -5,14 +5,17 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use commands::{AppContext, ErrorContext, flow, inspect, lifecycle, review, skill as skill_cmd};
+use commands::{
+    AppContext, ErrorContext, flow, inspect, lifecycle, review, review::ReviewAction,
+    skill as skill_cmd,
+};
 use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::PromptLoader;
 use elenchus::skill::Harness;
 use elenchus::store::{SessionStore, resolve_data_dir};
 use elenchus::telemetry::{AbortReason, Telemetry};
 use elenchus::tracks::TrackKind;
-use elenchus::tracks::theory::CognitiveLevel;
+use elenchus::tracks::theory::{CognitiveLevel, VerifyAttempt};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -72,13 +75,13 @@ enum Command {
     /// Start a 1-question cold DSR review (or retire/unretire a completed topic)
     Review {
         /// Review a specific completed session ID (works even if not yet due)
-        #[arg(long)]
+        #[arg(long, group = "review_mode")]
         id: Option<String>,
         /// Retire a completed session from future review recommendations
-        #[arg(long)]
+        #[arg(long, group = "review_mode")]
         retire: Option<String>,
         /// Re-enable a retired completed session for future reviews
-        #[arg(long)]
+        #[arg(long, group = "review_mode")]
         unretire: Option<String>,
     },
     /// Show current session progress and active directive
@@ -233,7 +236,16 @@ fn dispatch(cmd: &Command, ctx: &mut AppContext<'_>) -> Result<(), ElenchusError
             id,
             retire,
             unretire,
-        } => review::review(ctx, id.as_deref(), retire.as_deref(), unretire.as_deref()),
+        } => {
+            let action = if let Some(tid) = retire.as_deref() {
+                ReviewAction::Retire(tid)
+            } else if let Some(tid) = unretire.as_deref() {
+                ReviewAction::Unretire(tid)
+            } else {
+                ReviewAction::Start(id.as_deref())
+            };
+            review::review(ctx, action)
+        }
         Command::Status => inspect::status(ctx),
         Command::List => inspect::list(ctx),
         Command::History { limit, all, query } => {
@@ -257,7 +269,18 @@ fn dispatch(cmd: &Command, ctx: &mut AppContext<'_>) -> Result<(), ElenchusError
             reason,
             scenario,
             hard,
-        } => flow::verify(ctx, *result, reason.as_deref(), scenario.as_deref(), *hard),
+        } => {
+            let attempt = match result {
+                VerifyResult::Pass => VerifyAttempt::Pass {
+                    scenario: scenario.as_deref(),
+                    hard: *hard,
+                },
+                VerifyResult::Fail => VerifyAttempt::Fail {
+                    reason: reason.as_deref(),
+                },
+            };
+            flow::verify(ctx, attempt)
+        }
         Command::Dissonance { reason } => flow::dissonance(ctx, reason),
         Command::Fail => flow::fail(ctx),
         Command::Resolve { level } => flow::resolve(ctx, *level),

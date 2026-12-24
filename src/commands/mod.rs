@@ -8,7 +8,7 @@ use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::PromptLoader;
 use elenchus::session::{Session, SessionStatus};
 use elenchus::store::SessionStore;
-use elenchus::telemetry::Telemetry;
+use elenchus::telemetry::{Telemetry, Transition};
 
 pub struct ErrorContext {
     pub session_id: Option<String>,
@@ -57,10 +57,12 @@ impl AppContext<'_> {
         self.store.save(session)?;
         self.telemetry.record_transition(
             session,
-            command,
-            from_phase,
-            session.phase_machine_name(),
-            elapsed,
+            Transition {
+                cmd: command,
+                from_phase,
+                to_phase: session.phase_machine_name(),
+                elapsed_sec: elapsed,
+            },
         );
         self.print_turn(session, include_principles);
         Ok(())
@@ -83,10 +85,12 @@ impl AppContext<'_> {
         self.store.save(&parent)?;
         self.telemetry.record_transition(
             &parent,
-            "auto_resume",
-            from_phase,
-            parent.phase_machine_name(),
-            elapsed,
+            Transition {
+                cmd: "auto_resume",
+                from_phase,
+                to_phase: parent.phase_machine_name(),
+                elapsed_sec: elapsed,
+            },
         );
         println!();
         println!("=== PARENT SESSION RESUMED ===");

@@ -1,7 +1,6 @@
 use elenchus::error::ElenchusError;
-use elenchus::tracks::theory::CognitiveLevel;
+use elenchus::tracks::theory::{CognitiveLevel, VerifyAttempt};
 
-use crate::VerifyResult;
 use crate::commands::AppContext;
 use crate::commands::review::settle_review_pass;
 
@@ -29,16 +28,9 @@ pub fn advance(
     ctx.commit_turn(&mut session, "advance", from_phase, false)
 }
 
-pub fn verify(
-    ctx: &mut AppContext<'_>,
-    result: VerifyResult,
-    reason: Option<&str>,
-    scenario: Option<&str>,
-    hard: bool,
-) -> Result<(), ElenchusError> {
+pub fn verify(ctx: &mut AppContext<'_>, attempt: VerifyAttempt<'_>) -> Result<(), ElenchusError> {
     let (mut session, from_phase) = ctx.load_active(false)?;
-    let pass = matches!(result, VerifyResult::Pass);
-    let all_passed = session.verify(pass, reason, scenario, hard)?;
+    let all_passed = session.verify(attempt)?;
 
     if all_passed && let Some(target) = session.review_of.clone() {
         settle_review_pass(ctx, &mut session, &target, from_phase)

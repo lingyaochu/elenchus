@@ -2,7 +2,7 @@ use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::PromptKey;
 use elenchus::review::format_days;
 use elenchus::session::{ParentContext, SessionStatus, extract_module_topic};
-use elenchus::telemetry::AbortReason;
+use elenchus::telemetry::{AbortReason, Transition};
 use elenchus::tracks::TrackKind;
 use elenchus::util::now_unix_secs;
 
@@ -11,8 +11,15 @@ use crate::commands::review::settle_review_abort;
 
 pub fn start(ctx: &AppContext<'_>, topic: &str, track: TrackKind) -> Result<(), ElenchusError> {
     let session = ctx.store.create_session(topic, track, None, None)?;
-    ctx.telemetry
-        .record_transition(&session, "start", "none", session.phase_machine_name(), 0);
+    ctx.telemetry.record_transition(
+        &session,
+        Transition {
+            cmd: "start",
+            from_phase: "none",
+            to_phase: session.phase_machine_name(),
+            elapsed_sec: 0,
+        },
+    );
     ctx.print_turn(&session, true);
     Ok(())
 }
@@ -36,13 +43,22 @@ pub fn subsession(
 
     ctx.telemetry.record_transition(
         &parent,
-        "subsession_pause",
-        parent_phase,
-        parent_phase,
-        elapsed,
+        Transition {
+            cmd: "subsession_pause",
+            from_phase: parent_phase,
+            to_phase: parent_phase,
+            elapsed_sec: elapsed,
+        },
     );
-    ctx.telemetry
-        .record_transition(&child, "subsession", "none", child.phase_machine_name(), 0);
+    ctx.telemetry.record_transition(
+        &child,
+        Transition {
+            cmd: "subsession",
+            from_phase: "none",
+            to_phase: child.phase_machine_name(),
+            elapsed_sec: 0,
+        },
+    );
     ctx.print_turn(&child, true);
     Ok(())
 }
@@ -82,8 +98,15 @@ pub fn unpack(
         .store
         .create_session(&topic, track, None, Some(parent_ctx))?;
     ctx.store.save_completed(&completed)?;
-    ctx.telemetry
-        .record_transition(&session, "unpack", "none", session.phase_machine_name(), 0);
+    ctx.telemetry.record_transition(
+        &session,
+        Transition {
+            cmd: "unpack",
+            from_phase: "none",
+            to_phase: session.phase_machine_name(),
+            elapsed_sec: 0,
+        },
+    );
     ctx.print_turn(&session, true);
     Ok(())
 }
@@ -94,8 +117,15 @@ pub fn pause(ctx: &mut AppContext<'_>) -> Result<(), ElenchusError> {
     session.status = SessionStatus::Paused;
     session.pause_count += 1;
     ctx.store.save(&session)?;
-    ctx.telemetry
-        .record_transition(&session, "pause", phase, phase, elapsed);
+    ctx.telemetry.record_transition(
+        &session,
+        Transition {
+            cmd: "pause",
+            from_phase: phase,
+            to_phase: phase,
+            elapsed_sec: elapsed,
+        },
+    );
     println!(
         "Session `{}` (topic: \"{}\") paused in {}. Resume later with `elenchus resume --session {}`.",
         session.id,
@@ -117,8 +147,15 @@ pub fn finish(ctx: &mut AppContext<'_>, summary: &str) -> Result<(), ElenchusErr
     let record = session.finish(summary)?;
     let elapsed = session.touch();
     ctx.store.save_completed(&record)?;
-    ctx.telemetry
-        .record_transition(&session, "finish", from_phase, "finished", elapsed);
+    ctx.telemetry.record_transition(
+        &session,
+        Transition {
+            cmd: "finish",
+            from_phase,
+            to_phase: "finished",
+            elapsed_sec: elapsed,
+        },
+    );
     ctx.telemetry
         .record_summary(&session, "finished", None, None);
     ctx.store.delete(&session.id)?;
@@ -178,8 +215,15 @@ pub fn abort(ctx: &mut AppContext<'_>, reason: Option<AbortReason>) -> Result<()
     let (mut session, from_phase) = ctx.load_active(allow_paused)?;
 
     let elapsed = session.touch();
-    ctx.telemetry
-        .record_transition(&session, "abort", from_phase, "aborted", elapsed);
+    ctx.telemetry.record_transition(
+        &session,
+        Transition {
+            cmd: "abort",
+            from_phase,
+            to_phase: "aborted",
+            elapsed_sec: elapsed,
+        },
+    );
 
     if let Some(target) = session.review_of.as_ref() {
         settle_review_abort(ctx, &session, target, reason)?;

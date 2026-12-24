@@ -194,13 +194,12 @@ impl SessionStore {
         self.persist_new(session)
     }
 
-    /// Create a standalone cold review session (accepts optional `parent_id` seam for future continuation warm-ups).
+    /// Create a standalone cold review session.
     pub fn create_review_session(
         &self,
         completed: &CompletedSession,
-        parent_id: Option<String>,
     ) -> Result<Session, ElenchusError> {
-        let session = Session::new_review(completed, parent_id)?;
+        let session = Session::new_review(completed)?;
         self.persist_new(session)
     }
 
@@ -243,16 +242,6 @@ impl SessionStore {
     }
 
     // --- DSR review queries ---
-
-    /// Check DSR review status for a single completed session (reusable seam for continuation warm-ups).
-    pub fn check_review_status(
-        &self,
-        id: &str,
-        now_unix: u64,
-    ) -> Result<ReviewStatus, ElenchusError> {
-        let completed = self.load_completed(id)?;
-        Ok(completed.review.status(now_unix))
-    }
 
     /// List due completed sessions sorted by descending retrievability (closest to 0.85 threshold first).
     pub fn due_reviews(

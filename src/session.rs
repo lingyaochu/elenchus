@@ -6,7 +6,9 @@ use crate::error::ElenchusError;
 use crate::prompt_loader::PromptLoader;
 use crate::review::{ReviewOutcome, ReviewState, ReviewTarget, format_days};
 use crate::tracks::TrackKind;
-use crate::tracks::theory::{CognitiveLevel, Phase, Slice, SliceStatus, TheoryState};
+use crate::tracks::theory::{
+    CognitiveLevel, Phase, Slice, TheoryState, VerifyAttempt, format_slices_lines,
+};
 use crate::util::{format_utc_iso8601, gen_session_id, now_unix_secs};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,36 +155,7 @@ impl CompletedSession {
         }
 
         lines.push(format!("Summary: {}", self.summary));
-
-        if !self.slices.is_empty() {
-            let completed = self
-                .slices
-                .iter()
-                .filter(|s| s.status == SliceStatus::Completed)
-                .count();
-            let pruned = self
-                .slices
-                .iter()
-                .filter(|s| s.status == SliceStatus::Pruned)
-                .count();
-            lines.push(format!(
-                "Slices ({} total | {} completed, {} pruned):",
-                self.slices.len(),
-                completed,
-                pruned
-            ));
-            for slice in &self.slices {
-                let mark = match slice.status {
-                    SliceStatus::Pending => "[ ]",
-                    SliceStatus::Completed => "[x]",
-                    SliceStatus::Pruned => "[~]",
-                };
-                lines.push(format!(
-                    "  {} #{}: {} ({})",
-                    mark, slice.id, slice.title, slice.status
-                ));
-            }
-        }
+        lines.extend(format_slices_lines(&self.slices, false));
 
         if !self.sealed.is_empty() {
             lines.push(format!(
@@ -316,7 +289,7 @@ pub struct Session {
     pub pause_count: u32,
     pub track: TrackKind,
     #[serde(flatten)]
-    pub theory: TheoryState,
+    theory: TheoryState,
 }
 
 impl Session {
@@ -352,10 +325,7 @@ impl Session {
         })
     }
 
-    pub fn new_review(
-        completed: &CompletedSession,
-        parent_id: Option<String>,
-    ) -> Result<Self, ElenchusError> {
+    pub fn new_review(completed: &CompletedSession) -> Result<Self, ElenchusError> {
         let now = now_unix_secs();
         let ts = format_utc_iso8601(now);
         let theory = TheoryState::new_verify_standalone(
@@ -368,7 +338,7 @@ impl Session {
         Ok(Self {
             id: gen_session_id(),
             status: SessionStatus::Active,
-            parent_id,
+            parent_id: None,
             parent_context: completed.unpacked_from.clone(),
             review_of: Some(ReviewTarget {
                 session_id: completed.id.clone(),
@@ -387,6 +357,10 @@ impl Session {
             track: completed.track,
             theory,
         })
+    }
+
+    pub fn theory(&self) -> &TheoryState {
+        &self.theory
     }
 
     pub fn phase_display(&self) -> String {
@@ -477,21 +451,9 @@ impl Session {
         )
     }
 
-    pub fn verify(
-        &mut self,
-        pass: bool,
-        reason: Option<&str>,
-        scenario: Option<&str>,
-        hard: bool,
-    ) -> Result<bool, ElenchusError> {
+    pub fn verify(&mut self, attempt: VerifyAttempt<'_>) -> Result<bool, ElenchusError> {
         let is_review = self.is_review();
-        self.theory.verify(
-            pass,
-            reason.map(str::to_string),
-            scenario.map(str::to_string),
-            hard,
-            is_review,
-        )
+        self.theory.verify(attempt, is_review)
     }
 
     pub fn enter_dissonance(&mut self, reason: &str) -> Result<(), ElenchusError> {

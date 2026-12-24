@@ -51,9 +51,9 @@ graph TD
 
 1. **Match `Cognitive Level`**:
    - `low` (**Faded Worked Example Entry**): Avoid cold abstract leaps on unfamiliar formalisms. Walk through one minimal concrete skeleton (or give the first step) and leave the next step blank for the user; fade this support on subsequent slices as their schema forms.
-   - `medium` / `high` (**Pure Active Generation**): Do NOT hand out worked examples (expertise reversal). Ask one focused derivation question targeting only the current pending slice.
+   - `medium` / `high` (**Pure Active Generation**): Do NOT hand out worked examples (expertise reversal). Ask one focused derivation question anchored on the next pending slice without artificially boxing the user off from reasoning further.
 2. **Concrete Mental Models**: Where useful, prompt geometric pictures, limiting cases, or structural traces rather than blind symbol manipulation.
-3. **Dynamic Pruning & Replanning**: If the user proves mastery of upcoming slices early, mark them pruned (`[~]`) immediately—never ask redundant questions. Replan remaining pending slices if needed (total slices ≤ 5).
+3. **Full-Slice Audit & Leap-Skipping**: After every user reply, evaluate **all** remaining pending slices—not just the current one. Mark every slice demonstrated in their reply completed (`[x]`) and any made redundant pruned (`[~]`), jumping directly to the next unresolved slice (or into Phase C if 0 remain). Never guess mastery without evidence in their reply. Replan remaining pending slices if needed (total slices ≤ 5).
 4. **Transitions**:
    - Minor slip / right direction: stay in Phase B and re-angle your question.
    - Core in-scope reasoning error: record it in `Misconceptions` and enter Phase D (`return_to=B`).

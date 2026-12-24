@@ -208,6 +208,10 @@ fn full_lifecycle_with_telemetry_and_cleanup() {
     );
     assert!(ok, "finish failed: {err}");
     assert!(out.contains("SESSION FINISHED"));
+    assert!(out.contains("## Exit\n"));
+    assert!(!out.contains("## Resume Parent"));
+    assert!(out.contains("## Sealed Modules"));
+    assert!(!out.contains("elenchus seal --item"));
     assert!(!dir.join("sessions").join(format!("{sid}.json")).exists());
     assert!(dir.join("history").join(format!("{sid}.json")).exists());
 
@@ -305,6 +309,8 @@ fn subsession_pauses_parent_and_auto_resumes_on_finish() {
     );
     assert!(ok, "child finish failed: {err}");
     assert!(out.contains("PARENT SESSION RESUMED"));
+    assert!(out.contains("## Resume Parent"));
+    assert!(!out.contains("## Exit\n"));
     assert!(out.contains(&format!("Session: {parent_id} [active]")));
     assert!(out.contains("Phase: Guide (B)"));
 

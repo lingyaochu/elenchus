@@ -13,6 +13,17 @@ pub enum PromptKey {
 }
 
 impl PromptKey {
+    pub const ALL: [Self; 8] = [
+        Self::CommonPrinciples,
+        Self::CommonRedlines,
+        Self::TheoryStateA,
+        Self::TheoryStateB,
+        Self::TheoryStateC,
+        Self::TheoryStateD,
+        Self::TheoryStateE,
+        Self::TheoryFinished,
+    ];
+
     pub fn relative_path(self) -> &'static str {
         match self {
             Self::CommonPrinciples => "common/principles.md",
@@ -26,7 +37,7 @@ impl PromptKey {
         }
     }
 
-    fn embedded(self) -> &'static str {
+    pub(crate) fn embedded(self) -> &'static str {
         match self {
             Self::CommonPrinciples => include_str!("../prompts/common/principles.md"),
             Self::CommonRedlines => include_str!("../prompts/common/redlines.md"),
@@ -65,20 +76,41 @@ impl PromptLoader {
         key.embedded().to_string()
     }
 
-    pub fn wrap_directive(&self, active_body: &str, include_principles: bool) -> String {
-        let mut parts = Vec::new();
-        parts.push(active_body.trim().to_string());
+    /// Renders the directive for `key`: the phase body, optional principles, and red lines.
+    /// Each `## ` section is kept only if `keep(prompt, heading)` holds.
+    pub fn render(
+        &self,
+        key: PromptKey,
+        include_principles: bool,
+        keep: impl Fn(PromptKey, &str) -> bool,
+    ) -> String {
+        let mut keys = vec![key];
         if include_principles {
-            parts.push(self.load(PromptKey::CommonPrinciples).trim().to_string());
+            keys.push(PromptKey::CommonPrinciples);
         }
-        parts.push(self.load(PromptKey::CommonRedlines).trim().to_string());
-        parts.join("\n\n---\n\n")
+        keys.push(PromptKey::CommonRedlines);
+        keys.into_iter()
+            .map(|k| keep_sections(&self.load(k), |heading| keep(k, heading)))
+            .collect::<Vec<_>>()
+            .join("\n\n---\n\n")
     }
+}
 
-    pub fn render_directive(&self, active_key: PromptKey, include_principles: bool) -> String {
-        let body = self.load(active_key);
-        self.wrap_directive(&body, include_principles)
+/// Keeps the text before the first `## ` heading, plus each `## ` section whose heading passes
+/// `keep`. A section runs until the next `## ` heading.
+pub fn keep_sections(markdown: &str, keep: impl Fn(&str) -> bool) -> String {
+    let mut kept = true;
+    let mut out = String::with_capacity(markdown.len());
+    for line in markdown.lines() {
+        if let Some(heading) = line.strip_prefix("## ") {
+            kept = keep(heading.trim());
+        }
+        if kept {
+            out.push_str(line);
+            out.push('\n');
+        }
     }
+    out.trim().to_string()
 }
 
 #[cfg(test)]
@@ -86,19 +118,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keep_sections_drops_only_rejected_sections() {
+        let markdown =
+            "# Title\nintro\n\n## Keep\nkept\n\n## Drop\ndropped\n- list\n\n## Tail\ntail\n";
+        assert_eq!(
+            keep_sections(markdown, |heading| heading != "Drop"),
+            "# Title\nintro\n\n## Keep\nkept\n\n## Tail\ntail"
+        );
+    }
+
+    #[test]
     fn embedded_prompts_are_non_empty() {
         let loader = PromptLoader::new(None);
-        let keys = [
-            PromptKey::CommonPrinciples,
-            PromptKey::CommonRedlines,
-            PromptKey::TheoryStateA,
-            PromptKey::TheoryStateB,
-            PromptKey::TheoryStateC,
-            PromptKey::TheoryStateD,
-            PromptKey::TheoryStateE,
-            PromptKey::TheoryFinished,
-        ];
-        for key in keys {
+        for key in PromptKey::ALL {
             assert!(!loader.load(key).trim().is_empty(), "{key:?} was empty");
         }
     }

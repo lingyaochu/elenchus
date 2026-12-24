@@ -3,8 +3,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::directive::{self, Closing, DirectiveContext};
 use crate::error::ElenchusError;
-use crate::prompt_loader::PromptLoader;
+use crate::prompt_loader::{PromptKey, PromptLoader};
 use crate::review::{ReviewOutcome, ReviewState, ReviewTarget, format_days};
 use crate::tracks::TrackKind;
 use crate::tracks::theory::{
@@ -670,10 +671,31 @@ impl Session {
     }
 
     pub fn render_turn(&self, prompts: &PromptLoader, include_principles: bool) -> String {
+        let directive = directive::render(
+            prompts,
+            self.theory.directive_prompt_key(),
+            include_principles,
+            DirectiveContext {
+                session: self,
+                closing: None,
+            },
+        );
         format!(
-            "{}\n\n=== DIRECTIVE ===\n{}",
-            self.format_progress(),
-            self.theory.render_directive(prompts, include_principles)
+            "{}\n\n=== DIRECTIVE ===\n{directive}",
+            self.format_progress()
+        )
+    }
+
+    /// The finished directive printed when this session closes.
+    pub fn render_closing(&self, prompts: &PromptLoader, closing: Closing) -> String {
+        directive::render(
+            prompts,
+            PromptKey::TheoryFinished,
+            false,
+            DirectiveContext {
+                session: self,
+                closing: Some(closing),
+            },
         )
     }
 }
@@ -694,6 +716,108 @@ pub fn extract_module_topic(sealed_item: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn directive(session: &Session) -> String {
+        let turn = session.render_turn(&PromptLoader::new(None), true);
+        let (_, directive) = turn.split_once("=== DIRECTIVE ===").unwrap();
+        directive.to_string()
+    }
+
+    fn anchored(level: CognitiveLevel) -> Session {
+        let mut s = Session::new("Entropy", TrackKind::Theory, None, None).unwrap();
+        s.anchor(level, None, &["Surprise".to_string()], &[])
+            .unwrap();
+        s
+    }
+
+    #[test]
+    fn directive_carries_only_the_scaffold_for_the_level() {
+        let low = directive(&anchored(CognitiveLevel::Low));
+        assert!(low.contains("Faded Worked Example"));
+        assert!(!low.contains("Pure Active Generation"));
+
+        let high = directive(&anchored(CognitiveLevel::High));
+        assert!(high.contains("Pure Active Generation"));
+        assert!(!high.contains("Faded Worked Example"));
+    }
+
+    #[test]
+    fn dissonance_directive_escalates_with_fail_count() {
+        let mut s = anchored(CognitiveLevel::Medium);
+        s.enter_dissonance("Confused bits with nats").unwrap();
+        let d0 = directive(&s);
+        assert!(d0.contains("## Paradox"));
+        assert!(!d0.contains("## Concrete Downgrade"));
+
+        s.record_dissonance_fail().unwrap();
+        let d1 = directive(&s);
+        assert!(d1.contains("## Concrete Downgrade"));
+        assert!(!d1.contains("## Paradox"));
+
+        s.record_dissonance_fail().unwrap();
+        let d2 = directive(&s);
+        assert!(d2.contains("## Atomic Decompose"));
+        assert!(!d2.contains("## Deadlock Check"));
+
+        s.record_dissonance_fail().unwrap();
+        let d3 = directive(&s);
+        assert!(d3.contains("## Atomic Decompose"));
+        assert!(d3.contains("## Deadlock Check"));
+        assert!(d3.contains("offer `seal` + `resolve`"));
+        assert!(!d3.contains("abort --reason forgotten"));
+    }
+
+    #[test]
+    fn review_directive_drops_learn_only_rules() {
+        let mut s = anchored(CognitiveLevel::Medium);
+        s.advance(&[1], &[], None, Some(1)).unwrap();
+        let learn = directive(&s);
+        assert!(!learn.contains("## Cold Review\n"));
+        assert!(learn.contains("elenchus seal --item"));
+        s.verify(VerifyAttempt::Pass {
+            scenario: Some("Biased coin"),
+            hard: false,
+        })
+        .unwrap();
+        let record = s.finish("Entropy bounds code length.").unwrap();
+
+        let review = directive(&Session::new_review(&record).unwrap());
+        assert!(review.contains("## Cold Review\n"));
+        assert!(!review.contains("elenchus seal --item"));
+        assert!(!review.contains("**Prerequisite Gaps**"));
+        let slots = ["## Sound Scenario", "## Flawed Scenario"];
+        assert_eq!(slots.iter().filter(|s| review.contains(*s)).count(), 1);
+    }
+
+    #[test]
+    fn closing_directive_never_offers_active_session_commands() {
+        let mut s = anchored(CognitiveLevel::Medium);
+        s.advance(&[1], &[], None, Some(1)).unwrap();
+        s.verify(VerifyAttempt::Pass {
+            scenario: Some("Biased coin"),
+            hard: false,
+        })
+        .unwrap();
+        s.finish("Entropy bounds code length.").unwrap();
+        let prompts = PromptLoader::new(None);
+
+        let exit = s.render_closing(&prompts, Closing::default());
+        assert!(exit.contains("## Learning Summary"));
+        assert!(exit.contains("## Exit"));
+        assert!(!exit.contains("## Resume Parent"));
+        assert!(!exit.contains("elenchus seal --item"));
+        assert!(!exit.contains("## Sealed Modules"));
+
+        let nested = s.render_closing(
+            &prompts,
+            Closing {
+                parent_resumes: true,
+                ..Closing::default()
+            },
+        );
+        assert!(nested.contains("## Resume Parent"));
+        assert!(!nested.contains("## Exit"));
+    }
 
     #[test]
     fn session_json_preserves_flat_track_and_theory_fields() {

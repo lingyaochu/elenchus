@@ -4,7 +4,7 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ElenchusError;
-use crate::prompt_loader::{PromptKey, PromptLoader};
+use crate::prompt_loader::PromptKey;
 use crate::review::ReviewOutcome;
 use crate::util::{rand_u64, shuffle};
 
@@ -640,15 +640,6 @@ impl TheoryState {
             Phase::Consolidate => PromptKey::TheoryStateE,
             Phase::Finished => PromptKey::TheoryFinished,
         }
-    }
-
-    pub(crate) fn render_directive(
-        &self,
-        prompts: &PromptLoader,
-        include_principles: bool,
-    ) -> String {
-        let body = prompts.load(self.directive_prompt_key());
-        prompts.wrap_directive(&body, include_principles)
     }
 
     pub(crate) fn format_progress_lines(&self) -> Vec<String> {

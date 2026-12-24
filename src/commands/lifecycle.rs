@@ -1,5 +1,5 @@
+use elenchus::directive::Closing;
 use elenchus::error::ElenchusError;
-use elenchus::prompt_loader::PromptKey;
 use elenchus::review::format_days;
 use elenchus::session::{ParentContext, SessionStatus, extract_module_topic};
 use elenchus::telemetry::{AbortReason, Transition};
@@ -163,7 +163,11 @@ pub fn finish(ctx: &mut AppContext<'_>, summary: &str) -> Result<(), ElenchusErr
         "Session `{}` (topic: \"{}\") completed and archived to history.",
         session.id, session.topic
     );
-    if session.parent_id.is_none() && !record.sealed.is_empty() {
+    // A session that hands control back to a parent leaves next steps to the parent; one whose
+    // parent no longer exists closes like a top-level session.
+    let parent = ctx.parent_to_resume(&session);
+    let show_sealed = parent.is_none() && !record.sealed.is_empty();
+    if show_sealed {
         println!();
         println!("=== SEALED MODULES (OPTIONAL NEXT-LAYER UNPACK) ===");
         println!("Session: {}", record.id);
@@ -175,13 +179,15 @@ pub fn finish(ctx: &mut AppContext<'_>, summary: &str) -> Result<(), ElenchusErr
             record.id
         );
     }
-    if session.parent_id.is_none()
-        && let Some((due_item, due_status)) = ctx
-            .store
+    let due = if parent.is_none() {
+        ctx.store
             .due_reviews(now_unix_secs())?
             .into_iter()
             .find(|(c, _)| c.id != record.id)
-    {
+    } else {
+        None
+    };
+    if let Some((due_item, due_status)) = &due {
         println!();
         println!("=== DUE REVIEW (OPTIONAL) ===");
         println!(
@@ -196,15 +202,18 @@ pub fn finish(ctx: &mut AppContext<'_>, summary: &str) -> Result<(), ElenchusErr
             due_item.id
         );
     }
+    let closing = Closing {
+        sealed_listed: show_sealed,
+        due_listed: due.is_some(),
+        parent_resumes: parent.is_some(),
+    };
     println!();
     println!("=== DIRECTIVE ===");
-    println!(
-        "{}",
-        ctx.prompts
-            .render_directive(PromptKey::TheoryFinished, false)
-    );
+    println!("{}", session.render_closing(ctx.prompts, closing));
 
-    ctx.maybe_resume_parent(session.parent_id.as_deref())?;
+    if let Some(parent) = parent {
+        ctx.resume_parent(parent)?;
+    }
     Ok(())
 }
 
@@ -236,8 +245,9 @@ pub fn abort(ctx: &mut AppContext<'_>, reason: Option<AbortReason>) -> Result<()
 
     ctx.store.delete(&session.id)?;
 
-    let resumed = ctx.maybe_resume_parent(session.parent_id.as_deref())?;
-    if !resumed {
+    if let Some(parent) = ctx.parent_to_resume(&session) {
+        ctx.resume_parent(parent)?;
+    } else {
         println!("Exit Elenchus mode and return to normal assistant behavior.");
     }
     Ok(())

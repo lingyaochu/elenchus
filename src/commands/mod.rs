@@ -72,13 +72,15 @@ impl AppContext<'_> {
         println!("{}", session.render_turn(self.prompts, include_principles));
     }
 
-    pub fn maybe_resume_parent(&self, parent_id: Option<&str>) -> Result<bool, ElenchusError> {
-        let Some(pid) = parent_id else {
-            return Ok(false);
-        };
-        let Ok(mut parent) = self.store.load(pid) else {
-            return Ok(false);
-        };
+    /// The parent that resumes when `session` closes, if it still exists.
+    pub fn parent_to_resume(&self, session: &Session) -> Option<Session> {
+        session
+            .parent_id
+            .as_deref()
+            .and_then(|pid| self.store.load(pid).ok())
+    }
+
+    pub fn resume_parent(&self, mut parent: Session) -> Result<(), ElenchusError> {
         let from_phase = parent.phase_machine_name();
         let elapsed = parent.touch();
         parent.status = SessionStatus::Active;
@@ -95,6 +97,6 @@ impl AppContext<'_> {
         println!();
         println!("=== PARENT SESSION RESUMED ===");
         self.print_turn(&parent, true);
-        Ok(true)
+        Ok(())
     }
 }

@@ -1,3 +1,4 @@
+pub mod directive;
 pub mod error;
 pub mod prompt_loader;
 pub mod review;

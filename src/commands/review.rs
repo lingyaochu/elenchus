@@ -1,5 +1,5 @@
+use elenchus::directive::Closing;
 use elenchus::error::ElenchusError;
-use elenchus::prompt_loader::PromptKey;
 use elenchus::review::{ReviewOutcome, ReviewTarget, format_days};
 use elenchus::session::Session;
 use elenchus::telemetry::{AbortReason, Transition};
@@ -130,15 +130,18 @@ pub fn settle_review_pass(
         format_days(completed.review.stability_days),
         format_days(completed.review.due_interval_days())
     );
+    let parent = ctx.parent_to_resume(session);
+    let closing = Closing {
+        parent_resumes: parent.is_some(),
+        ..Closing::default()
+    };
     println!();
     println!("=== DIRECTIVE ===");
-    println!(
-        "{}",
-        ctx.prompts
-            .render_directive(PromptKey::TheoryFinished, false)
-    );
+    println!("{}", session.render_closing(ctx.prompts, closing));
 
-    ctx.maybe_resume_parent(session.parent_id.as_deref())?;
+    if let Some(parent) = parent {
+        ctx.resume_parent(parent)?;
+    }
     Ok(())
 }
 

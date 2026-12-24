@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 
 use crate::error::ElenchusError;
 use crate::review::ReviewStatus;
-use crate::session::{CompletedSession, ParentContext, Session, SessionStatus};
+use crate::session::{CompletedSession, ParentContext, Session, SessionStatus, UnpackedModules};
 use crate::tracks::TrackKind;
 use crate::util::gen_session_id;
 
@@ -235,9 +235,11 @@ impl SessionStore {
         if let Some(id) = explicit_id {
             return self.load_completed(id);
         }
-        self.list_completed()?
+        let completed = self.list_completed()?;
+        let unpacked = UnpackedModules::new(&self.list()?, &completed);
+        completed
             .into_iter()
-            .find(|c| c.pending_count() > 0)
+            .find(|c| c.pending_count(&unpacked) > 0)
             .ok_or(ElenchusError::NoUnpackableSession)
     }
 

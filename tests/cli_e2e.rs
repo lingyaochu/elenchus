@@ -544,6 +544,20 @@ fn encapsulation_slice_cap_finish_history_and_unpack() {
     assert!(out.contains("Unpacked Into (1):"));
     assert!(out.contains(&format!("- {next_sid} \"Cluster Scheduling\"")));
 
+    // 9. Aborting an unpacked session reopens its sealed module
+    let (ok, _, err) = run_cli(&dir, &["unpack", "--from", &parent_sid, "--id", "1"]);
+    assert!(ok, "unpack #1 failed: {err}");
+    let (ok, out, _) = run_cli(&dir, &["list"]);
+    assert!(ok);
+    assert!(!out.contains("Unpackable Sealed Modules"));
+    let (ok, _, err) = run_cli(&dir, &["abort"]);
+    assert!(ok, "abort unpacked session failed: {err}");
+    let (ok, out, _) = run_cli(&dir, &["list"]);
+    assert!(ok);
+    assert!(out.contains("(1/2 remaining)"));
+    assert!(out.contains("[ ] #1: Transformer Layer Math:"));
+    assert!(out.contains("[x] #2: Cluster Scheduling："));
+
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -954,7 +968,8 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
 
     let (ok, _, err) = run_cli(&dir, &["seal", "--item", "Should not work"]);
     assert!(!ok);
-    assert!(err.contains("INVALID_REVIEW_COMMAND"));
+    assert!(err.contains("INVALID_PHASE"));
+    assert!(err.contains("Allowed commands here: verify, pause, abort, status"));
 
     // Clean pass auto-completes the review, deletes temporary review session, and boosts stability
     let (ok, out, err) = run_cli(

@@ -1,5 +1,6 @@
 use elenchus::error::ElenchusError;
 use elenchus::review::format_days;
+use elenchus::session::UnpackedModules;
 use elenchus::util::now_unix_secs;
 
 use crate::commands::AppContext;
@@ -32,11 +33,13 @@ pub fn list(ctx: &AppContext<'_>) -> Result<(), ElenchusError> {
     }
 
     let sessions = ctx.store.list()?;
+    let all_completed = ctx.store.list_completed()?;
+    let unpacked = UnpackedModules::new(&sessions, &all_completed);
     if sessions.is_empty() {
         println!("No active or paused sessions.");
     } else {
         println!("Sessions ({}):", sessions.len());
-        for s in sessions {
+        for s in &sessions {
             let parent = s
                 .parent_id
                 .as_deref()
@@ -61,10 +64,9 @@ pub fn list(ctx: &AppContext<'_>) -> Result<(), ElenchusError> {
         }
     }
 
-    let all_completed = ctx.store.list_completed()?;
     let unpackable: Vec<_> = all_completed
         .iter()
-        .filter(|c| c.pending_count() > 0)
+        .filter(|c| c.pending_count(&unpacked) > 0)
         .take(5)
         .collect();
     if !unpackable.is_empty() {
@@ -75,11 +77,11 @@ pub fn list(ctx: &AppContext<'_>) -> Result<(), ElenchusError> {
                 "  {} topic=\"{}\" ({}/{} remaining)",
                 c.id,
                 c.topic,
-                c.pending_count(),
+                c.pending_count(&unpacked),
                 c.sealed.len()
             );
             for item in &c.sealed {
-                let mark = if item.unpacked { "[x]" } else { "[ ]" };
+                let mark = c.sealed_mark(item, &unpacked);
                 println!("    {} #{}: {}", mark, item.id, item.item);
             }
         }
@@ -105,6 +107,7 @@ pub fn history(
         println!("No completed sessions.");
         return Ok(());
     }
+    let unpacked = UnpackedModules::new(&ctx.store.list()?, &all_completed);
 
     let cleaned_query = query.map(str::trim).filter(|q| !q.is_empty());
 
@@ -163,7 +166,11 @@ pub fn history(
             meta.push(format!("slices={}", c.slices.len()));
         }
         if !c.sealed.is_empty() {
-            meta.push(format!("sealed={}/{}", c.pending_count(), c.sealed.len()));
+            meta.push(format!(
+                "sealed={}/{}",
+                c.pending_count(&unpacked),
+                c.sealed.len()
+            ));
         }
         if !c.misconceptions.is_empty() {
             meta.push(format!("misconceptions={}", c.misconceptions.len()));
@@ -188,11 +195,12 @@ pub fn history(
 pub fn show(ctx: &mut AppContext<'_>, id: Option<&str>) -> Result<(), ElenchusError> {
     let target_id = id.or(ctx.explicit_id);
     let all_completed = ctx.store.list_completed()?;
+    let unpacked = UnpackedModules::new(&ctx.store.list()?, &all_completed);
 
     if let Some(tid) = target_id {
         ctx.err_ctx.session_id = Some(tid.to_string());
         if let Some(record) = all_completed.iter().find(|c| c.id == tid) {
-            println!("{}", record.format_detail(&all_completed));
+            println!("{}", record.format_detail(&all_completed, &unpacked));
         } else if let Ok(active) = ctx.store.load(tid) {
             println!("{}", active.format_progress());
         } else {
@@ -202,7 +210,7 @@ pub fn show(ctx: &mut AppContext<'_>, id: Option<&str>) -> Result<(), ElenchusEr
         }
     } else if let Some(latest) = all_completed.first() {
         ctx.err_ctx.session_id = Some(latest.id.clone());
-        println!("{}", latest.format_detail(&all_completed));
+        println!("{}", latest.format_detail(&all_completed, &unpacked));
     } else {
         return Err(ElenchusError::NoCompletedSession);
     }

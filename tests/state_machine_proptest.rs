@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 
+use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::PromptLoader;
 use elenchus::review::{
     MAX_DIFFICULTY, MAX_STABILITY, MIN_DIFFICULTY, MIN_STABILITY, ReviewOutcome, ReviewState,
@@ -59,6 +60,21 @@ enum Action {
     Finish {
         summary: String,
     },
+}
+
+impl Action {
+    fn command(&self) -> &'static str {
+        match self {
+            Self::Anchor { .. } => "anchor",
+            Self::AdvanceRaw { .. } | Self::AdvancePending { .. } => "advance",
+            Self::VerifyPass { .. } | Self::VerifyFail { .. } => "verify",
+            Self::Dissonance { .. } => "dissonance",
+            Self::Fail => "fail",
+            Self::Resolve { .. } => "resolve",
+            Self::Seal { .. } => "seal",
+            Self::Finish { .. } => "finish",
+        }
+    }
 }
 
 fn arb_level() -> impl Strategy<Value = CognitiveLevel> {
@@ -133,6 +149,12 @@ fn arb_action() -> impl Strategy<Value = Action> {
     ]
 }
 
+/// Keeps the error code so invariants can classify rejections without parsing messages.
+#[allow(clippy::needless_pass_by_value)] // adapter for `map_err`
+fn describe(e: ElenchusError) -> String {
+    format!("{}: {e}", e.code())
+}
+
 fn apply_action(session: &mut Session, action: &Action) -> Result<(), String> {
     match action {
         Action::Anchor {
@@ -142,7 +164,7 @@ fn apply_action(session: &mut Session, action: &Action) -> Result<(), String> {
             seal,
         } => session
             .anchor(*level, topic.as_deref(), slices, seal)
-            .map_err(|e| e.to_string()),
+            .map_err(describe),
         Action::AdvanceRaw {
             complete,
             prune,
@@ -150,7 +172,7 @@ fn apply_action(session: &mut Session, action: &Action) -> Result<(), String> {
             verify_count,
         } => session
             .advance(complete, prune, replan.as_deref(), *verify_count)
-            .map_err(|e| e.to_string()),
+            .map_err(describe),
         Action::AdvancePending {
             complete_count,
             prune_count,
@@ -170,7 +192,7 @@ fn apply_action(session: &mut Session, action: &Action) -> Result<(), String> {
             let prune = &pending_ids[c_end..p_end];
             session
                 .advance(complete, prune, replan.as_deref(), *verify_count)
-                .map_err(|e| e.to_string())
+                .map_err(describe)
         }
         Action::VerifyPass { scenario, hard } => session
             .verify(VerifyAttempt::Pass {
@@ -178,29 +200,24 @@ fn apply_action(session: &mut Session, action: &Action) -> Result<(), String> {
                 hard: *hard,
             })
             .map(|_| ())
-            .map_err(|e| e.to_string()),
+            .map_err(describe),
         Action::VerifyFail { reason } => session
             .verify(VerifyAttempt::Fail {
                 reason: reason.as_deref(),
             })
             .map(|_| ())
-            .map_err(|e| e.to_string()),
-        Action::Dissonance { reason } => {
-            session.enter_dissonance(reason).map_err(|e| e.to_string())
-        }
+            .map_err(describe),
+        Action::Dissonance { reason } => session.enter_dissonance(reason).map_err(describe),
         Action::Fail => session
             .record_dissonance_fail()
             .map(|_| ())
-            .map_err(|e| e.to_string()),
+            .map_err(describe),
         Action::Resolve { level } => session
             .resolve_dissonance(*level)
             .map(|_| ())
-            .map_err(|e| e.to_string()),
-        Action::Seal { item } => session.add_sealed(item).map_err(|e| e.to_string()),
-        Action::Finish { summary } => session
-            .finish(summary)
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
+            .map_err(describe),
+        Action::Seal { item } => session.add_sealed(item).map_err(describe),
+        Action::Finish { summary } => session.finish(summary).map(|_| ()).map_err(describe),
     }
 }
 
@@ -222,13 +239,22 @@ fn assert_session_invariants(
     let t = after.theory();
     let bt = before.theory();
 
-    // 2. Phase-field consistency.
-    assert_eq!(
-        t.phase == Phase::Dissonance,
-        t.dissonance.is_some(),
-        "dissonance context mismatch in phase {:?}",
-        t.phase
-    );
+    // 2. Advertised commands are the enforced commands.
+    let cmd = action.command();
+    if !before.allowed_commands().contains(&cmd) {
+        assert!(
+            result.is_err(),
+            "`{cmd}` is not advertised in {:?} but succeeded",
+            bt.phase
+        );
+    }
+    if let Err(msg) = result {
+        assert_eq!(
+            msg.starts_with("INVALID_PHASE") || msg.starts_with("USE_VERIFY_FAIL"),
+            !before.allowed_commands().contains(&cmd),
+            "phase rejection of `{cmd}` disagrees with Allowed Next Commands: {msg}"
+        );
+    }
     assert!(
         t.slices.len() <= MAX_SLICES,
         "slice count {} exceeded MAX_SLICES",
@@ -238,7 +264,7 @@ fn assert_session_invariants(
     assert_eq!(unique_ids.len(), t.slices.len(), "duplicate slice IDs");
     assert!(t.slices.iter().all(|s| s.id >= 1), "slice ID must be >= 1");
 
-    match t.phase {
+    match &t.phase {
         Phase::Probe => {
             assert!(t.slices.is_empty());
             assert_eq!(t.verify.target, 0);
@@ -251,8 +277,8 @@ fn assert_session_invariants(
             assert!(t.verify.current_slot().is_some());
             assert!(t.verify.passed_count() < t.verify.target);
         }
-        Phase::Dissonance => {
-            assert!(t.dissonance.is_some());
+        Phase::Dissonance(ctx) => {
+            assert!(!ctx.reason.trim().is_empty());
         }
         Phase::Consolidate => {
             assert!(
@@ -263,15 +289,16 @@ fn assert_session_invariants(
             assert!(t.verify.current_slot().is_none());
             assert!(t.verify.passed_count() >= t.verify.target);
         }
-        Phase::Finished => {
-            assert!(t.dissonance.is_none());
-        }
+        Phase::Finished => {}
     }
 
     // 3. Cold review closure.
     if after.is_review() {
         assert!(
-            matches!(t.phase, Phase::Verify | Phase::Dissonance | Phase::Finished),
+            matches!(
+                t.phase,
+                Phase::Verify | Phase::Dissonance(_) | Phase::Finished
+            ),
             "cold review entered illegal phase {:?}",
             t.phase
         );

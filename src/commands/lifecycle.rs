@@ -30,7 +30,7 @@ pub fn subsession(
     track: TrackKind,
 ) -> Result<(), ElenchusError> {
     let (mut parent, parent_phase) = ctx.load_active(false)?;
-    parent.reject_if_review("subsession")?;
+    parent.guard("subsession")?;
 
     // Validate child topic before pausing parent.
     let child = ctx
@@ -75,10 +75,10 @@ pub fn unpack(
     id: u32,
     track: TrackKind,
 ) -> Result<(), ElenchusError> {
-    let mut completed = ctx.store.resolve_unpackable(from)?;
+    let completed = ctx.store.resolve_unpackable(from)?;
     let target = completed
         .sealed
-        .iter_mut()
+        .iter()
         .find(|i| i.id == id)
         .ok_or_else(|| ElenchusError::InvalidSealedItemId {
             session_id: completed.id.clone(),
@@ -86,7 +86,6 @@ pub fn unpack(
         })?;
     let interface = target.item.clone();
     let topic = extract_module_topic(&interface);
-    target.unpacked = true;
 
     let parent_ctx = ParentContext {
         from_session_id: completed.id.clone(),
@@ -97,7 +96,6 @@ pub fn unpack(
     let session = ctx
         .store
         .create_session(&topic, track, None, Some(parent_ctx))?;
-    ctx.store.save_completed(&completed)?;
     ctx.telemetry.record_transition(
         &session,
         Transition {

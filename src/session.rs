@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -39,8 +40,31 @@ pub struct ParentContext {
 pub struct SealedItem {
     pub id: u32,
     pub item: String,
-    #[serde(default)]
-    pub unpacked: bool,
+}
+
+/// Sealed modules that an existing session has opened with `unpack`.
+///
+/// Derived from each session's `ParentContext` rather than stored on the sealed item, so
+/// aborting an unpacked session reopens its module.
+#[derive(Debug, Default)]
+pub struct UnpackedModules(HashSet<(String, String)>);
+
+impl UnpackedModules {
+    pub fn new(sessions: &[Session], completed: &[CompletedSession]) -> Self {
+        let contexts = sessions
+            .iter()
+            .filter_map(|s| s.parent_context.as_ref())
+            .chain(completed.iter().filter_map(|c| c.unpacked_from.as_ref()));
+        Self(
+            contexts
+                .map(|ctx| (ctx.from_session_id.clone(), ctx.interface.clone()))
+                .collect(),
+        )
+    }
+
+    pub fn contains(&self, source: &CompletedSession, item: &SealedItem) -> bool {
+        self.0.contains(&(source.id.clone(), item.item.clone()))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,8 +91,19 @@ pub struct CompletedSession {
 }
 
 impl CompletedSession {
-    pub fn pending_count(&self) -> usize {
-        self.sealed.iter().filter(|i| !i.unpacked).count()
+    pub fn pending_count(&self, unpacked: &UnpackedModules) -> usize {
+        self.sealed
+            .iter()
+            .filter(|i| !unpacked.contains(self, i))
+            .count()
+    }
+
+    pub fn sealed_mark(&self, item: &SealedItem, unpacked: &UnpackedModules) -> &'static str {
+        if unpacked.contains(self, item) {
+            "[x]"
+        } else {
+            "[ ]"
+        }
     }
 
     pub fn apply_review(
@@ -127,7 +162,11 @@ impl CompletedSession {
         terms.iter().all(|term| haystack.contains(term))
     }
 
-    pub fn format_detail(&self, all_completed: &[CompletedSession]) -> String {
+    pub fn format_detail(
+        &self,
+        all_completed: &[CompletedSession],
+        unpacked: &UnpackedModules,
+    ) -> String {
         let mut lines = Vec::new();
         lines.push("=== COMPLETED SESSION ===".to_string());
         lines.push(format!(
@@ -160,11 +199,11 @@ impl CompletedSession {
         if !self.sealed.is_empty() {
             lines.push(format!(
                 "Sealed Modules ({}/{} remaining):",
-                self.pending_count(),
+                self.pending_count(unpacked),
                 self.sealed.len()
             ));
             for item in &self.sealed {
-                let mark = if item.unpacked { "[x]" } else { "[ ]" };
+                let mark = self.sealed_mark(item, unpacked);
                 lines.push(format!("  {} #{}: {}", mark, item.id, item.item));
             }
         }
@@ -375,13 +414,31 @@ impl Session {
         self.review_of.is_some()
     }
 
-    pub fn reject_if_review(&self, cmd: &str) -> Result<(), ElenchusError> {
-        if self.is_review() {
-            return Err(ElenchusError::InvalidReviewCommand {
-                cmd: cmd.to_string(),
-            });
+    /// Commands accepted in the current state. `PROGRESS` displays this list and `guard`
+    /// enforces it, so the advertised and enforced commands cannot drift apart.
+    pub fn allowed_commands(&self) -> Vec<&'static str> {
+        let mut cmds = self.theory.transitions().to_vec();
+        if self.theory.phase != Phase::Finished {
+            // A cold review only checks retention: it never grows the layer or opens prerequisites.
+            if !self.is_review() {
+                cmds.extend(["seal", "subsession"]);
+            }
+            cmds.extend(["pause", "abort"]);
         }
-        Ok(())
+        cmds.push("status");
+        cmds
+    }
+
+    pub fn guard(&self, cmd: &str) -> Result<(), ElenchusError> {
+        let allowed = self.allowed_commands();
+        if allowed.contains(&cmd) {
+            return Ok(());
+        }
+        Err(ElenchusError::InvalidPhase {
+            cmd: cmd.to_string(),
+            phase: self.theory.phase.to_string(),
+            allowed: allowed.join(", "),
+        })
     }
 
     pub fn set_topic(&mut self, topic: &str) -> Result<(), ElenchusError> {
@@ -406,7 +463,7 @@ impl Session {
     }
 
     pub fn add_sealed(&mut self, item: &str) -> Result<(), ElenchusError> {
-        self.reject_if_review("seal")?;
+        self.guard("seal")?;
         let item = item.trim().to_string();
         if item.is_empty() {
             return Err(ElenchusError::EmptyField { field: "item" });
@@ -425,7 +482,7 @@ impl Session {
         slices: &[String],
         seal: &[String],
     ) -> Result<(), ElenchusError> {
-        self.reject_if_review("anchor")?;
+        self.guard("anchor")?;
         let cleaned_topic = match topic {
             Some(refined) => {
                 let cleaned = refined.trim().to_string();
@@ -467,7 +524,7 @@ impl Session {
         replan: Option<&[String]>,
         verify_count: Option<u8>,
     ) -> Result<(), ElenchusError> {
-        self.reject_if_review("advance")?;
+        self.guard("advance")?;
         self.theory.advance(
             complete,
             prune,
@@ -477,36 +534,39 @@ impl Session {
     }
 
     pub fn verify(&mut self, attempt: VerifyAttempt<'_>) -> Result<bool, ElenchusError> {
-        let is_review = self.is_review();
-        self.theory.verify(attempt, is_review)
+        self.guard("verify")?;
+        let all_passed = self.theory.verify(attempt)?;
+        // A cold review has no consolidation step: passing verification ends it.
+        if all_passed && self.is_review() {
+            self.theory.finish()?;
+        }
+        Ok(all_passed)
     }
 
     pub fn enter_dissonance(&mut self, reason: &str) -> Result<(), ElenchusError> {
-        let is_review = self.is_review();
-        self.theory.enter_dissonance(reason, is_review)
+        // Verify records its own failures; point the caller at that path.
+        if self.theory.phase == Phase::Verify {
+            return Err(ElenchusError::UseVerifyFailInVerifyPhase);
+        }
+        self.guard("dissonance")?;
+        self.theory.enter_dissonance(reason)
     }
 
     pub fn record_dissonance_fail(&mut self) -> Result<u8, ElenchusError> {
-        let is_review = self.is_review();
-        self.theory.record_dissonance_fail(is_review)
+        self.guard("fail")?;
+        self.theory.record_dissonance_fail()
     }
 
     pub fn resolve_dissonance(
         &mut self,
         level: Option<CognitiveLevel>,
     ) -> Result<Phase, ElenchusError> {
-        let is_review = self.is_review();
-        self.theory.resolve_dissonance(level, is_review)
+        self.guard("resolve")?;
+        self.theory.resolve_dissonance(level)
     }
 
     pub fn finish(&mut self, summary: &str) -> Result<CompletedSession, ElenchusError> {
-        self.reject_if_review("finish")?;
-        if self.theory.phase != Phase::Consolidate {
-            return self
-                .theory
-                .finish()
-                .and_then(|()| self.into_completed(summary));
-        }
+        self.guard("finish")?;
         let record = self.into_completed(summary)?;
         self.theory.finish()?;
         Ok(record)
@@ -525,7 +585,6 @@ impl Session {
             .map(|(item, id)| SealedItem {
                 id,
                 item: item.clone(),
-                unpacked: false,
             })
             .collect();
         let theory = &self.theory;
@@ -602,7 +661,11 @@ impl Session {
                 lines.push(format!("  #{}: {}", idx + 1, item));
             }
         }
-        lines.extend(self.theory.format_progress_lines(self.is_review()));
+        lines.extend(self.theory.format_progress_lines());
+        lines.push(format!(
+            "Allowed Next Commands: {}",
+            self.allowed_commands().join(", ")
+        ));
         lines.join("\n")
     }
 
@@ -642,5 +705,34 @@ mod tests {
 
         let decoded: Session = serde_json::from_value(val).unwrap();
         assert_eq!(decoded, session);
+    }
+
+    #[test]
+    fn dissonance_context_round_trips_in_flat_layout() {
+        let mut session = Session::new("Entropy", TrackKind::Theory, None, None).unwrap();
+        session
+            .anchor(CognitiveLevel::Low, None, &["Surprise".to_string()], &[])
+            .unwrap();
+        session.enter_dissonance("Confused bits with nats").unwrap();
+        let val = serde_json::to_value(&session).unwrap();
+        assert_eq!(val["phase"], "dissonance");
+        assert_eq!(val["dissonance"]["return_to"], "guide");
+        assert_eq!(val["dissonance"]["fail_count"], 0);
+
+        let decoded: Session = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(decoded, session);
+
+        // Files written before the context moved into `Phase` stored `"dissonance": null`.
+        let mut legacy = val;
+        legacy["phase"] = "guide".into();
+        legacy["dissonance"] = serde_json::Value::Null;
+        let decoded: Session = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(decoded.theory().phase, Phase::Guide);
+
+        // A context without the Dissonance phase is not a representable state.
+        legacy["dissonance"] = serde_json::json!({
+            "return_to": "guide", "reason": "x", "fail_count": 0
+        });
+        assert!(serde_json::from_value::<Session>(legacy).is_err());
     }
 }

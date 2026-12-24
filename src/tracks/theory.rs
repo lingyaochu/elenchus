@@ -10,13 +10,15 @@ use crate::util::{rand_u64, shuffle};
 
 pub const MAX_SLICES: usize = 5;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// `Dissonance` carries its interruption context, so the context exists exactly while the
+/// session is in Dissonance. The adjacent tag keeps the flat `phase` + `dissonance` JSON layout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "phase", content = "dissonance")]
 pub enum Phase {
     Probe,
     Guide,
     Verify,
-    Dissonance,
+    Dissonance(DissonanceContext),
     Consolidate,
     Finished,
 }
@@ -27,7 +29,7 @@ impl fmt::Display for Phase {
             Self::Probe => "Probe (A)",
             Self::Guide => "Guide (B)",
             Self::Verify => "Verify (C)",
-            Self::Dissonance => "Dissonance (D)",
+            Self::Dissonance(_) => "Dissonance (D)",
             Self::Consolidate => "Consolidate (E)",
             Self::Finished => "Finished",
         };
@@ -36,12 +38,12 @@ impl fmt::Display for Phase {
 }
 
 impl Phase {
-    pub fn machine_name(self) -> &'static str {
+    pub fn machine_name(&self) -> &'static str {
         match self {
             Self::Probe => "probe",
             Self::Guide => "guide",
             Self::Verify => "verify",
-            Self::Dissonance => "dissonance",
+            Self::Dissonance(_) => "dissonance",
             Self::Consolidate => "consolidate",
             Self::Finished => "finished",
         }
@@ -233,12 +235,12 @@ pub struct TheoryMetrics {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TheoryState {
+    #[serde(flatten)]
     pub phase: Phase,
     pub cognitive_level: CognitiveLevel,
     pub slices: Vec<Slice>,
     pub misconceptions: Vec<String>,
     pub verify: VerifyProgress,
-    pub dissonance: Option<DissonanceContext>,
     #[serde(default)]
     pub metrics: TheoryMetrics,
 }
@@ -251,7 +253,6 @@ impl TheoryState {
             slices: Vec::new(),
             misconceptions: Vec::new(),
             verify: VerifyProgress::default(),
-            dissonance: None,
             metrics: TheoryMetrics::default(),
         }
     }
@@ -274,7 +275,6 @@ impl TheoryState {
             slices,
             misconceptions,
             verify,
-            dissonance: None,
             metrics: TheoryMetrics {
                 init_level: Some(cognitive_level),
                 ..TheoryMetrics::default()
@@ -282,63 +282,32 @@ impl TheoryState {
         })
     }
 
-    pub fn allowed_commands(&self, is_review: bool) -> Vec<&'static str> {
-        if is_review {
-            return match self.phase {
-                Phase::Verify => vec!["verify", "pause", "abort", "status"],
-                Phase::Dissonance => vec!["fail", "resolve", "pause", "abort", "status"],
-                Phase::Finished => vec!["status"],
-                Phase::Probe | Phase::Guide | Phase::Consolidate => vec!["abort", "status"],
-            };
-        }
+    /// Phase-transition commands accepted in the current phase. `Session::allowed_commands`
+    /// adds session-level commands on top of this list.
+    pub fn transitions(&self) -> &'static [&'static str] {
         match self.phase {
-            Phase::Probe => vec!["anchor", "seal", "subsession", "pause", "abort", "status"],
-            Phase::Guide => vec![
-                "advance",
-                "dissonance",
-                "seal",
-                "subsession",
-                "pause",
-                "abort",
-                "status",
-            ],
-            Phase::Verify => vec!["verify", "seal", "subsession", "pause", "abort", "status"],
-            Phase::Dissonance => vec![
-                "fail",
-                "resolve",
-                "seal",
-                "subsession",
-                "pause",
-                "abort",
-                "status",
-            ],
-            Phase::Consolidate => vec![
-                "finish",
-                "dissonance",
-                "seal",
-                "subsession",
-                "pause",
-                "abort",
-                "status",
-            ],
-            Phase::Finished => vec!["status"],
+            Phase::Probe => &["anchor"],
+            Phase::Guide => &["advance", "dissonance"],
+            Phase::Verify => &["verify"],
+            Phase::Dissonance(_) => &["fail", "resolve"],
+            Phase::Consolidate => &["finish", "dissonance"],
+            Phase::Finished => &[],
         }
     }
 
-    fn require_phase(
-        &self,
-        cmd: &str,
-        expected: &[Phase],
-        is_review: bool,
-    ) -> Result<(), ElenchusError> {
-        if expected.contains(&self.phase) {
+    fn invalid_phase(&self, cmd: &str) -> ElenchusError {
+        ElenchusError::InvalidPhase {
+            cmd: cmd.to_string(),
+            phase: self.phase.to_string(),
+            allowed: self.transitions().join(", "),
+        }
+    }
+
+    fn require_phase(&self, cmd: &str, expected: &Phase) -> Result<(), ElenchusError> {
+        if &self.phase == expected {
             Ok(())
         } else {
-            Err(ElenchusError::InvalidPhase {
-                cmd: cmd.to_string(),
-                phase: self.phase.to_string(),
-                allowed: self.allowed_commands(is_review).join(", "),
-            })
+            Err(self.invalid_phase(cmd))
         }
     }
 
@@ -347,7 +316,7 @@ impl TheoryState {
         level: CognitiveLevel,
         raw_slices: Vec<String>,
     ) -> Result<(), ElenchusError> {
-        self.require_phase("anchor", &[Phase::Probe], false)?;
+        self.require_phase("anchor", &Phase::Probe)?;
         let cleaned: Vec<String> = raw_slices
             .into_iter()
             .map(|s| s.trim().to_string())
@@ -458,7 +427,7 @@ impl TheoryState {
         replan_slices: Option<Vec<String>>,
         verify_count: Option<u8>,
     ) -> Result<(), ElenchusError> {
-        self.require_phase("advance", &[Phase::Guide], false)?;
+        self.require_phase("advance", &Phase::Guide)?;
         if complete_ids.is_empty() && prune_ids.is_empty() && replan_slices.is_none() {
             return Err(ElenchusError::EmptyAdvance);
         }
@@ -521,20 +490,14 @@ impl TheoryState {
         Ok(())
     }
 
-    pub(crate) fn verify(
-        &mut self,
-        attempt: VerifyAttempt<'_>,
-        is_review: bool,
-    ) -> Result<bool, ElenchusError> {
-        self.require_phase("verify", &[Phase::Verify], is_review)?;
+    /// Records one verification attempt. Returns `true` when every slot has passed, which moves
+    /// the session to Consolidate.
+    pub(crate) fn verify(&mut self, attempt: VerifyAttempt<'_>) -> Result<bool, ElenchusError> {
+        self.require_phase("verify", &Phase::Verify)?;
         let idx = self
             .verify
             .current_slot_index()
-            .ok_or_else(|| ElenchusError::InvalidPhase {
-                cmd: "verify".to_string(),
-                phase: self.phase.to_string(),
-                allowed: self.allowed_commands(is_review).join(", "),
-            })?;
+            .ok_or_else(|| self.invalid_phase("verify"))?;
 
         match attempt {
             VerifyAttempt::Pass { scenario, hard } => {
@@ -548,11 +511,7 @@ impl TheoryState {
                 self.verify.slots[idx].scenario = Some(cleaned_scenario);
                 let all_passed = self.verify.passed_count() >= self.verify.target;
                 if all_passed {
-                    self.phase = if is_review {
-                        Phase::Finished
-                    } else {
-                        Phase::Consolidate
-                    };
+                    self.phase = Phase::Consolidate;
                 }
                 Ok(all_passed)
             }
@@ -562,14 +521,7 @@ impl TheoryState {
                     .filter(|r| !r.is_empty())
                     .ok_or(ElenchusError::MissingFailReason)?;
                 self.verify.slots[idx].attempts += 1;
-                self.record_misconception(&reason);
-                self.metrics.dissonance_from_c += 1;
-                self.dissonance = Some(DissonanceContext {
-                    return_to: ReturnPhase::Verify,
-                    reason,
-                    fail_count: 0,
-                });
-                self.phase = Phase::Dissonance;
+                self.interrupt(ReturnPhase::Verify, reason);
                 Ok(false)
             }
         }
@@ -594,7 +546,7 @@ impl TheoryState {
 
     pub fn had_verify_lapse(&self) -> bool {
         self.metrics.dissonance_from_c > 0
-            || self.dissonance.is_some()
+            || matches!(self.phase, Phase::Dissonance(_))
             || self
                 .verify
                 .slots
@@ -612,84 +564,69 @@ impl TheoryState {
         }
     }
 
-    pub(crate) fn enter_dissonance(
-        &mut self,
-        reason: &str,
-        is_review: bool,
-    ) -> Result<(), ElenchusError> {
-        if self.phase == Phase::Verify {
-            return Err(ElenchusError::UseVerifyFailInVerifyPhase);
-        }
-        self.require_phase("dissonance", &[Phase::Guide, Phase::Consolidate], is_review)?;
+    /// Guide and Consolidate enter Dissonance through this command; Verify enters it through
+    /// `verify --result fail`.
+    pub(crate) fn enter_dissonance(&mut self, reason: &str) -> Result<(), ElenchusError> {
+        let return_to = match self.phase {
+            Phase::Guide => ReturnPhase::Guide,
+            Phase::Consolidate => ReturnPhase::Consolidate,
+            Phase::Probe | Phase::Verify | Phase::Dissonance(_) | Phase::Finished => {
+                return Err(self.invalid_phase("dissonance"));
+            }
+        };
         let reason = reason.trim().to_string();
         if reason.is_empty() {
             return Err(ElenchusError::EmptyField { field: "reason" });
         }
+        self.interrupt(return_to, reason);
+        Ok(())
+    }
 
-        let return_to = match self.phase {
-            Phase::Guide => {
-                self.metrics.dissonance_from_b += 1;
-                ReturnPhase::Guide
-            }
-            Phase::Consolidate => {
-                self.metrics.dissonance_from_e += 1;
-                ReturnPhase::Consolidate
-            }
-            Phase::Probe | Phase::Verify | Phase::Dissonance | Phase::Finished => unreachable!(),
+    /// Enters Dissonance and records the misconception that interrupted `return_to`.
+    fn interrupt(&mut self, return_to: ReturnPhase, reason: String) {
+        let counter = match return_to {
+            ReturnPhase::Guide => &mut self.metrics.dissonance_from_b,
+            ReturnPhase::Verify => &mut self.metrics.dissonance_from_c,
+            ReturnPhase::Consolidate => &mut self.metrics.dissonance_from_e,
         };
-
+        *counter += 1;
         self.record_misconception(&reason);
-        self.dissonance = Some(DissonanceContext {
+        self.phase = Phase::Dissonance(DissonanceContext {
             return_to,
             reason,
             fail_count: 0,
         });
-        self.phase = Phase::Dissonance;
-        Ok(())
     }
 
-    pub(crate) fn record_dissonance_fail(&mut self, is_review: bool) -> Result<u8, ElenchusError> {
-        self.require_phase("fail", &[Phase::Dissonance], is_review)?;
-        let allowed = self.allowed_commands(is_review).join(", ");
-        let phase = self.phase.to_string();
-        let ctx = self
-            .dissonance
-            .as_mut()
-            .ok_or(ElenchusError::InvalidPhase {
-                cmd: "fail".to_string(),
-                phase,
-                allowed,
-            })?;
+    pub(crate) fn record_dissonance_fail(&mut self) -> Result<u8, ElenchusError> {
+        let Phase::Dissonance(ctx) = &mut self.phase else {
+            return Err(self.invalid_phase("fail"));
+        };
         ctx.fail_count = ctx.fail_count.saturating_add(1);
-        if ctx.fail_count > self.metrics.max_dissonance_fail_count {
-            self.metrics.max_dissonance_fail_count = ctx.fail_count;
-        }
-        Ok(ctx.fail_count)
+        let fail_count = ctx.fail_count;
+        self.metrics.max_dissonance_fail_count =
+            self.metrics.max_dissonance_fail_count.max(fail_count);
+        Ok(fail_count)
     }
 
+    /// Returns to the phase that Dissonance interrupted and reports that phase.
     pub(crate) fn resolve_dissonance(
         &mut self,
         new_level: Option<CognitiveLevel>,
-        is_review: bool,
     ) -> Result<Phase, ElenchusError> {
-        self.require_phase("resolve", &[Phase::Dissonance], is_review)?;
-        let allowed = self.allowed_commands(is_review).join(", ");
-        let phase = self.phase.to_string();
-        let ctx = self.dissonance.take().ok_or(ElenchusError::InvalidPhase {
-            cmd: "resolve".to_string(),
-            phase,
-            allowed,
-        })?;
+        let Phase::Dissonance(ctx) = &self.phase else {
+            return Err(self.invalid_phase("resolve"));
+        };
+        let target = ctx.return_to.into_phase();
         if let Some(level) = new_level {
             self.cognitive_level = level;
         }
-        let target = ctx.return_to.into_phase();
-        self.phase = target;
+        self.phase = target.clone();
         Ok(target)
     }
 
     pub(crate) fn finish(&mut self) -> Result<(), ElenchusError> {
-        self.require_phase("finish", &[Phase::Consolidate], false)?;
+        self.require_phase("finish", &Phase::Consolidate)?;
         self.phase = Phase::Finished;
         Ok(())
     }
@@ -699,7 +636,7 @@ impl TheoryState {
             Phase::Probe => PromptKey::TheoryStateA,
             Phase::Guide => PromptKey::TheoryStateB,
             Phase::Verify => PromptKey::TheoryStateC,
-            Phase::Dissonance => PromptKey::TheoryStateD,
+            Phase::Dissonance(_) => PromptKey::TheoryStateD,
             Phase::Consolidate => PromptKey::TheoryStateE,
             Phase::Finished => PromptKey::TheoryFinished,
         }
@@ -714,7 +651,7 @@ impl TheoryState {
         prompts.wrap_directive(&body, include_principles)
     }
 
-    pub(crate) fn format_progress_lines(&self, is_review: bool) -> Vec<String> {
+    pub(crate) fn format_progress_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         lines.push(format!("Phase: {}", self.phase));
         lines.push(format!("Cognitive Level: {}", self.cognitive_level));
@@ -747,7 +684,7 @@ impl TheoryState {
             }
         }
 
-        if let Some(d) = &self.dissonance {
+        if let Phase::Dissonance(d) = &self.phase {
             let scaffold = match d.fail_count {
                 0 => "Level 0 (Paradox)",
                 1 => "Level 1 (Concrete/Analogy)",
@@ -768,10 +705,6 @@ impl TheoryState {
             ));
         }
 
-        lines.push(format!(
-            "Allowed Next Commands: {}",
-            self.allowed_commands(is_review).join(", ")
-        ));
         lines
     }
 
@@ -875,18 +808,15 @@ mod tests {
         ));
 
         // Dissonance from B -> D -> fail x2 -> resolve back to B with Medium level
-        st.enter_dissonance("Confused force with velocity", false)
-            .unwrap();
-        assert_eq!(st.phase, Phase::Dissonance);
+        st.enter_dissonance("Confused force with velocity").unwrap();
+        assert!(matches!(st.phase, Phase::Dissonance(_)));
         assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateD);
         assert_eq!(st.misconceptions, vec!["Confused force with velocity"]);
 
-        assert_eq!(st.record_dissonance_fail(false).unwrap(), 1);
-        assert_eq!(st.record_dissonance_fail(false).unwrap(), 2);
+        assert_eq!(st.record_dissonance_fail().unwrap(), 1);
+        assert_eq!(st.record_dissonance_fail().unwrap(), 2);
 
-        let returned = st
-            .resolve_dissonance(Some(CognitiveLevel::Medium), false)
-            .unwrap();
+        let returned = st.resolve_dissonance(Some(CognitiveLevel::Medium)).unwrap();
         assert_eq!(returned, Phase::Guide);
         assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateB);
     }
@@ -906,50 +836,38 @@ mod tests {
         assert_eq!(st.verify.target, 2);
 
         // Fail check 1 -> circuit break to D -> resolve back to C
-        st.verify(
-            VerifyAttempt::Fail {
-                reason: Some("Missed boundary assumption"),
-            },
-            false,
-        )
+        st.verify(VerifyAttempt::Fail {
+            reason: Some("Missed boundary assumption"),
+        })
         .unwrap();
-        assert_eq!(st.phase, Phase::Dissonance);
-        assert_eq!(st.resolve_dissonance(None, false).unwrap(), Phase::Verify);
+        assert!(matches!(st.phase, Phase::Dissonance(_)));
+        assert_eq!(st.resolve_dissonance(None).unwrap(), Phase::Verify);
         assert_eq!(st.verify.passed_count(), 0);
         assert_eq!(st.verify.slots[0].attempts, 1);
 
         // Pass without scenario must fail
         assert!(matches!(
-            st.verify(
-                VerifyAttempt::Pass {
-                    scenario: None,
-                    hard: false,
-                },
-                false,
-            ),
+            st.verify(VerifyAttempt::Pass {
+                scenario: None,
+                hard: false,
+            }),
             Err(ElenchusError::MissingScenario)
         ));
 
         // Pass both checks -> auto transition to E
         assert!(
-            !st.verify(
-                VerifyAttempt::Pass {
-                    scenario: Some("Boundary check on zero friction limit"),
-                    hard: false,
-                },
-                false,
-            )
+            !st.verify(VerifyAttempt::Pass {
+                scenario: Some("Boundary check on zero friction limit"),
+                hard: false,
+            })
             .unwrap()
         );
         assert_eq!(st.phase, Phase::Verify);
         assert!(
-            st.verify(
-                VerifyAttempt::Pass {
-                    scenario: Some("Flawed conservation claim under external force"),
-                    hard: true,
-                },
-                false,
-            )
+            st.verify(VerifyAttempt::Pass {
+                scenario: Some("Flawed conservation claim under external force"),
+                hard: true,
+            })
             .unwrap()
         );
         assert_eq!(st.phase, Phase::Consolidate);
@@ -957,12 +875,9 @@ mod tests {
         assert!(st.any_hard_verify());
 
         // Dissonance from E -> D -> resolve back to E
-        st.enter_dissonance("Omitted conservation condition", false)
+        st.enter_dissonance("Omitted conservation condition")
             .unwrap();
-        assert_eq!(
-            st.resolve_dissonance(None, false).unwrap(),
-            Phase::Consolidate
-        );
+        assert_eq!(st.resolve_dissonance(None).unwrap(), Phase::Consolidate);
 
         // Finish E -> Finished
         st.finish().unwrap();

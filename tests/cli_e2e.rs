@@ -1,3 +1,11 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    clippy::cognitive_complexity
+)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -87,7 +95,11 @@ fn full_lifecycle_with_telemetry_and_cleanup() {
     // 5. Enter Dissonance from B -> escalate fail x2 -> resolve back to B at Medium level
     let (ok, out, err) = run_cli(
         &dir,
-        &["dissonance", "--reason", "Confused frequency with time shift"],
+        &[
+            "dissonance",
+            "--reason",
+            "Confused frequency with time shift",
+        ],
     );
     assert!(ok, "dissonance failed: {err}");
     assert!(out.contains("fail_count=0 [Level 0 (Paradox)]"));
@@ -205,9 +217,11 @@ fn full_lifecycle_with_telemetry_and_cleanup() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert!(events
-        .iter()
-        .any(|e| e["event"] == "cli_error" && e["error_code"] == "INVALID_PHASE"));
+    assert!(
+        events
+            .iter()
+            .any(|e| e["event"] == "cli_error" && e["error_code"] == "INVALID_PHASE")
+    );
     let summary = events
         .iter()
         .find(|e| e["event"] == "session_summary")
@@ -236,7 +250,14 @@ fn subsession_pauses_parent_and_auto_resumes_on_finish() {
 
     let (ok, _, _) = run_cli(
         &dir,
-        &["anchor", "--level", "medium", "--slices", "Action functional", "Euler-Lagrange"],
+        &[
+            "anchor",
+            "--level",
+            "medium",
+            "--slices",
+            "Action functional",
+            "Euler-Lagrange",
+        ],
     );
     assert!(ok);
 
@@ -256,12 +277,12 @@ fn subsession_pauses_parent_and_auto_resumes_on_finish() {
     assert!(err.contains("SESSION_PAUSED"));
 
     // Finish child session completely
-    let (ok, _, _) = run_cli(&dir, &["anchor", "--level", "high", "--slices", "Definition"]);
-    assert!(ok);
     let (ok, _, _) = run_cli(
         &dir,
-        &["advance", "--complete", "1", "--verify-count", "1"],
+        &["anchor", "--level", "high", "--slices", "Definition"],
     );
+    assert!(ok);
+    let (ok, _, _) = run_cli(&dir, &["advance", "--complete", "1", "--verify-count", "1"]);
     assert!(ok);
     let (ok, _, _) = run_cli(
         &dir,
@@ -288,14 +309,25 @@ fn subsession_pauses_parent_and_auto_resumes_on_finish() {
     assert!(out.contains("Phase: Guide (B)"));
 
     // Child file deleted from active sessions, archived to history with parent link, parent now active again
-    assert!(!dir.join("sessions").join(format!("{child_id}.json")).exists());
-    assert!(dir.join("history").join(format!("{child_id}.json")).exists());
+    assert!(
+        !dir.join("sessions")
+            .join(format!("{child_id}.json"))
+            .exists()
+    );
+    assert!(
+        dir.join("history")
+            .join(format!("{child_id}.json"))
+            .exists()
+    );
     let (ok, out, err) = run_cli(&dir, &["status"]);
     assert!(ok, "parent status failed: {err}");
     assert!(out.contains(&format!("Session: {parent_id} [active]")));
 
     // Complete parent session too and verify subsession <-> parent association in history & show
-    let (ok, _, _) = run_cli(&dir, &["advance", "--complete", "1", "2", "--verify-count", "1"]);
+    let (ok, _, _) = run_cli(
+        &dir,
+        &["advance", "--complete", "1", "2", "--verify-count", "1"],
+    );
     assert!(ok);
     let (ok, _, _) = run_cli(
         &dir,
@@ -331,7 +363,9 @@ fn subsession_pauses_parent_and_auto_resumes_on_finish() {
 
     let (ok, out, err) = run_cli(&dir, &["show", &child_id]);
     assert!(ok, "show child failed: {err}");
-    assert!(out.contains(&format!("Parent Session: {parent_id} (\"Lagrangian Mechanics\")")));
+    assert!(out.contains(&format!(
+        "Parent Session: {parent_id} (\"Lagrangian Mechanics\")"
+    )));
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -355,10 +389,7 @@ fn pause_resume_abort_and_no_telemetry() {
     assert!(ok, "resume failed: {err}");
     assert!(out.contains(&format!("Session: {sid} [active]")));
 
-    let (ok, out, err) = run_cli(
-        &dir,
-        &["--no-telemetry", "abort", "--reason", "too_hard"],
-    );
+    let (ok, out, err) = run_cli(&dir, &["--no-telemetry", "abort", "--reason", "too_hard"]);
     assert!(ok, "abort failed: {err}");
     assert!(out.contains("aborted and cleaned up"));
     assert!(!dir.join("sessions").join(format!("{sid}.json")).exists());
@@ -380,16 +411,7 @@ fn encapsulation_slice_cap_finish_history_and_unpack() {
     let (ok, _, err) = run_cli(
         &dir,
         &[
-            "anchor",
-            "--level",
-            "medium",
-            "--slices",
-            "S1",
-            "S2",
-            "S3",
-            "S4",
-            "S5",
-            "S6",
+            "anchor", "--level", "medium", "--slices", "S1", "S2", "S3", "S4", "S5", "S6",
         ],
     );
     assert!(!ok);
@@ -483,7 +505,10 @@ fn encapsulation_slice_cap_finish_history_and_unpack() {
     assert!(out.contains("Completed History: 1 session(s)"));
 
     // 8. Finish unpacked session (with 0 sealed items) and check lineage in `show`
-    let (ok, _, _) = run_cli(&dir, &["anchor", "--level", "high", "--slices", "PD disaggregation"]);
+    let (ok, _, _) = run_cli(
+        &dir,
+        &["anchor", "--level", "high", "--slices", "PD disaggregation"],
+    );
     assert!(ok);
     let (ok, _, _) = run_cli(&dir, &["advance", "--complete", "1", "--verify-count", "1"]);
     assert!(ok);
@@ -657,7 +682,9 @@ fn history_query_limit_show_and_unpack_errors() {
     // `show <id>` displays full details including duration, slices, and misconceptions
     let (ok, out, err) = run_cli(&dir, &["show", &bayes_id]);
     assert!(ok, "show bayes failed: {err}");
-    assert!(out.contains(&format!("Session: {bayes_id} (track: theory, final_level: high, duration:")));
+    assert!(out.contains(&format!(
+        "Session: {bayes_id} (track: theory, final_level: high, duration:"
+    )));
     assert!(out.contains("Prior vs likelihood (completed)"));
     assert!(out.contains("Misconceptions Resolved (1):"));
     assert!(out.contains("Confused P(A|B) with P(B|A)"));
@@ -665,7 +692,9 @@ fn history_query_limit_show_and_unpack_errors() {
     // `show --session <id>` also works and shows sealed modules
     let (ok, out, err) = run_cli(&dir, &["show", "--session", &mem_id]);
     assert!(ok, "show mem failed: {err}");
-    assert!(out.contains(&format!("Session: {mem_id} (track: theory, final_level: medium, duration:")));
+    assert!(out.contains(&format!(
+        "Session: {mem_id} (track: theory, final_level: medium, duration:"
+    )));
     assert!(out.contains("Cache Coherence: MESI protocol"));
 
     // Unpacking a nonexistent completed session returns COMPLETED_SESSION_NOT_FOUND
@@ -746,7 +775,12 @@ fn data_dir_uses_xdg_data_home_and_home_fallback() {
         .expect("failed to run elenchus binary");
     assert!(output.status.success());
     let custom_sid = extract_session_id(&String::from_utf8_lossy(&output.stdout));
-    assert!(custom_dir.join("sessions").join(format!("{custom_sid}.json")).exists());
+    assert!(
+        custom_dir
+            .join("sessions")
+            .join(format!("{custom_sid}.json"))
+            .exists()
+    );
 
     // 4. On Windows, uses `%LOCALAPPDATA%\elenchus` when `ELENCHUS_DATA_DIR` and `XDG_DATA_HOME` are unset
     #[cfg(target_os = "windows")]
@@ -778,7 +812,13 @@ fn data_dir_uses_xdg_data_home_and_home_fallback() {
     let _ = fs::remove_dir_all(&root);
 }
 
-fn complete_quick_session(dir: &PathBuf, topic: &str, slice: &str, scenario: &str, summary: &str) -> String {
+fn complete_quick_session(
+    dir: &PathBuf,
+    topic: &str,
+    slice: &str,
+    scenario: &str,
+    summary: &str,
+) -> String {
     let (ok, out, err) = run_cli(dir, &["start", "--topic", topic]);
     assert!(ok, "start {topic} failed: {err}");
     let sid = extract_session_id(&out);
@@ -798,7 +838,8 @@ fn backdate_review_days(dir: &Path, session_id: &str, days_ago: u64) {
     let raw = fs::read_to_string(&path).unwrap();
     let mut val: serde_json::Value = serde_json::from_str(&raw).unwrap();
     let current = val["review"]["last_reviewed_at_unix"].as_u64().unwrap();
-    val["review"]["last_reviewed_at_unix"] = serde_json::json!(current.saturating_sub(days_ago * 86_400));
+    val["review"]["last_reviewed_at_unix"] =
+        serde_json::json!(current.saturating_sub(days_ago * 86_400));
     fs::write(&path, serde_json::to_string_pretty(&val).unwrap()).unwrap();
 }
 
@@ -840,7 +881,10 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
     assert!(out.contains("Due Reviews (2):"));
     let pos_a = out.find(&id_a).expect("id_a missing in due list");
     let pos_b = out.find(&id_b).expect("id_b missing in due list");
-    assert!(pos_a < pos_b, "expected higher-R due item ({id_a}) before lower-R ({id_b}):\n{out}");
+    assert!(
+        pos_a < pos_b,
+        "expected higher-R due item ({id_a}) before lower-R ({id_b}):\n{out}"
+    );
 
     // 4. Active session blocks `review` (must pause first), while `start` stays silent about reviews
     let (ok, start_out, err) = run_cli(&dir, &["start", "--topic", "TCP Congestion Control"]);
@@ -888,7 +932,11 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
     assert!(finish_out.contains("DUE REVIEW (OPTIONAL)"));
     assert!(finish_out.contains(&id_a));
     assert!(!finish_out.contains(&id_b));
-    assert!(!dir.join("sessions").join(format!("{active_sid}.json")).exists());
+    assert!(
+        !dir.join("sessions")
+            .join(format!("{active_sid}.json"))
+            .exists()
+    );
 
     // 5. `elenchus review` auto-picks id_a (highest-R due item), injects previously tested scenarios, and rejects `seal`
     let (ok, out, err) = run_cli(&dir, &["review"]);
@@ -917,7 +965,11 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
     assert!(ok, "review verify pass failed: {err}");
     assert!(out.contains("REVIEW COMPLETE"));
     assert!(out.contains("outcome: clean"));
-    assert!(!dir.join("sessions").join(format!("{rev_sid}.json")).exists());
+    assert!(
+        !dir.join("sessions")
+            .join(format!("{rev_sid}.json"))
+            .exists()
+    );
 
     // Original completed record updated in place with reps=1 and both tested scenarios
     let (ok, show_out, err) = run_cli(&dir, &["show", &id_a]);
@@ -979,9 +1031,17 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
     assert!(ok, "normal review abort failed: {err}");
     assert!(out.contains("without changing DSR state"));
 
-    let raw_after_other = fs::read_to_string(dir.join("history").join(format!("{id_a}.json"))).unwrap();
+    let raw_after_other =
+        fs::read_to_string(dir.join("history").join(format!("{id_a}.json"))).unwrap();
     let val_after_other: serde_json::Value = serde_json::from_str(&raw_after_other).unwrap();
-    assert_eq!(val_after_other["review"]["stability_days"].as_f64().unwrap(), s_before);
+    assert!(
+        (val_after_other["review"]["stability_days"]
+            .as_f64()
+            .unwrap()
+            - s_before)
+            .abs()
+            < f64::EPSILON
+    );
     assert_eq!(val_after_other["review"]["lapses"].as_u64().unwrap(), 0);
 
     let (ok, _, err) = run_cli(&dir, &["review", "--id", &id_a]);
@@ -990,9 +1050,15 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
     assert!(ok, "forgotten review abort failed: {err}");
     assert!(out.contains("lapse recorded"));
 
-    let raw_after_forgot = fs::read_to_string(dir.join("history").join(format!("{id_a}.json"))).unwrap();
+    let raw_after_forgot =
+        fs::read_to_string(dir.join("history").join(format!("{id_a}.json"))).unwrap();
     let val_after_forgot: serde_json::Value = serde_json::from_str(&raw_after_forgot).unwrap();
-    assert!(val_after_forgot["review"]["stability_days"].as_f64().unwrap() < s_before);
+    assert!(
+        val_after_forgot["review"]["stability_days"]
+            .as_f64()
+            .unwrap()
+            < s_before
+    );
     assert_eq!(val_after_forgot["review"]["lapses"].as_u64().unwrap(), 1);
 
     // 8. Verify review_summary telemetry events were written
@@ -1050,8 +1116,16 @@ fn skill_install_and_uninstall_harness_routing_and_dedup() {
         ],
     );
     assert!(ok, "skill-install failed: {err}");
-    assert_eq!(out.lines().count(), 1, "expected 1 deduplicated line: {out}");
-    let agents_skill = home.join(".agents").join("skills").join("elenchus").join("SKILL.md");
+    assert_eq!(
+        out.lines().count(),
+        1,
+        "expected 1 deduplicated line: {out}"
+    );
+    let agents_skill = home
+        .join(".agents")
+        .join("skills")
+        .join("elenchus")
+        .join("SKILL.md");
     assert_eq!(fs::read_to_string(&agents_skill).unwrap(), expected_skill);
     assert!(!home.join(".codex").exists());
     assert!(!home.join(".gemini").exists());
@@ -1063,7 +1137,11 @@ fn skill_install_and_uninstall_harness_routing_and_dedup() {
     let (ok, out, err) = run_cli_with_home(&home, &["skill-install", "--harness", "claude"]);
     assert!(ok, "claude skill-install failed: {err}");
     assert!(out.contains("(claude)"));
-    let claude_skill = home.join(".claude").join("skills").join("elenchus").join("SKILL.md");
+    let claude_skill = home
+        .join(".claude")
+        .join("skills")
+        .join("elenchus")
+        .join("SKILL.md");
     assert_eq!(fs::read_to_string(&claude_skill).unwrap(), expected_skill);
 
     // 4. Custom --dir installs under <dir>/elenchus/SKILL.md
@@ -1114,7 +1192,10 @@ fn skill_install_and_uninstall_harness_routing_and_dedup() {
     assert!(!claude_skill.exists());
     assert!(!claude_skill.parent().unwrap().exists());
     assert!(!custom_skill.exists());
-    assert!(extra_file.exists(), "uninstall must not delete unrelated files");
+    assert!(
+        extra_file.exists(),
+        "uninstall must not delete unrelated files"
+    );
 
     // 7. Re-running uninstall is idempotent
     let (ok, out, err) = run_cli_with_home(&home, &["skill-uninstall", "--harness", "claude"]);

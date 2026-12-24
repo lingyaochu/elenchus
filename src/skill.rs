@@ -16,18 +16,18 @@ pub const EMBEDDED_SKILL_MD: &str = include_str!("../skills/elenchus/SKILL.md");
 /// Only harnesses that do not scan `~/.agents/skills` use their native directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Harness {
-    /// Open Agent Skills standard (~/.agents/skills/elenchus)
+    /// Open Agent Skills standard (`~/.agents/skills/elenchus`)
     Agents,
-    /// Google Antigravity (scans ~/.agents/skills/elenchus)
+    /// Google Antigravity (scans `~/.agents/skills/elenchus`)
     Antigravity,
-    /// Claude Code (uses ~/.claude/skills/elenchus)
+    /// Claude Code (uses `~/.claude/skills/elenchus`)
     Claude,
-    /// OpenAI Codex (scans ~/.agents/skills/elenchus)
+    /// OpenAI Codex (scans `~/.agents/skills/elenchus`)
     Codex,
-    /// DeepSeek Harness (scans ~/.agents/skills/elenchus)
+    /// DeepSeek Harness (scans `~/.agents/skills/elenchus`)
     #[value(name = "deepseek-harness", alias = "dsh")]
     DeepseekHarness,
-    /// Pi coding agent (scans ~/.agents/skills/elenchus)
+    /// Pi coding agent (scans `~/.agents/skills/elenchus`)
     Pi,
 }
 
@@ -46,11 +46,9 @@ impl Harness {
     /// Relative path segments under the user's home directory for this harness's skills root.
     fn skills_root_segments(self) -> &'static [&'static str] {
         match self {
-            Self::Agents
-            | Self::Antigravity
-            | Self::Codex
-            | Self::DeepseekHarness
-            | Self::Pi => &[".agents", "skills"],
+            Self::Agents | Self::Antigravity | Self::Codex | Self::DeepseekHarness | Self::Pi => {
+                &[".agents", "skills"]
+            }
             Self::Claude => &[".claude", "skills"],
         }
     }
@@ -71,8 +69,11 @@ impl Harness {
     }
 
     pub fn shadow_skill_file(self, home: &Path) -> Option<PathBuf> {
-        self.shadow_root_segments()
-            .map(|segs| join_segments(home, segs).join(SKILL_DIR_NAME).join(SKILL_FILE_NAME))
+        self.shadow_root_segments().map(|segs| {
+            join_segments(home, segs)
+                .join(SKILL_DIR_NAME)
+                .join(SKILL_FILE_NAME)
+        })
     }
 }
 
@@ -173,7 +174,9 @@ pub fn find_shadow_copies(harnesses: &[Harness], home: &Path) -> Vec<ShadowWarni
             continue;
         };
         if shadow_file.symlink_metadata().is_ok()
-            && !warnings.iter().any(|w: &ShadowWarning| w.path == shadow_file)
+            && !warnings
+                .iter()
+                .any(|w: &ShadowWarning| w.path == shadow_file)
         {
             warnings.push(ShadowWarning {
                 harness: harness.display_name(),

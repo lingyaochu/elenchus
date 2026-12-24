@@ -5,14 +5,14 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
-use commands::{flow, inspect, lifecycle, review, skill as skill_cmd, AppContext, ErrorContext};
+use commands::{AppContext, ErrorContext, flow, inspect, lifecycle, review, skill as skill_cmd};
 use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::PromptLoader;
 use elenchus::skill::Harness;
-use elenchus::store::{resolve_data_dir, SessionStore};
+use elenchus::store::{SessionStore, resolve_data_dir};
 use elenchus::telemetry::{AbortReason, Telemetry};
-use elenchus::tracks::theory::CognitiveLevel;
 use elenchus::tracks::TrackKind;
+use elenchus::tracks::theory::CognitiveLevel;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -148,7 +148,7 @@ enum Command {
     },
     /// Phase D: increment self-correction failure count and escalate scaffolding
     Fail,
-    /// Phase D -> return_to: resolve contradiction and return to interrupted phase
+    /// Phase D -> `return_to`: resolve contradiction and return to interrupted phase
     Resolve {
         #[arg(long, value_enum)]
         level: Option<CognitiveLevel>,
@@ -263,9 +263,7 @@ fn dispatch(cmd: &Command, ctx: &mut AppContext<'_>) -> Result<(), ElenchusError
         Command::Resolve { level } => flow::resolve(ctx, *level),
         Command::Subsession { topic, track } => lifecycle::subsession(ctx, topic, *track),
         Command::Seal { item } => lifecycle::seal(ctx, item),
-        Command::Unpack { from, id, track } => {
-            lifecycle::unpack(ctx, from.as_deref(), *id, *track)
-        }
+        Command::Unpack { from, id, track } => lifecycle::unpack(ctx, from.as_deref(), *id, *track),
         Command::Pause => lifecycle::pause(ctx),
         Command::Resume => lifecycle::resume(ctx),
         Command::Finish { summary } => lifecycle::finish(ctx, summary),
@@ -274,29 +272,24 @@ fn dispatch(cmd: &Command, ctx: &mut AppContext<'_>) -> Result<(), ElenchusError
     }
 }
 
+fn run_skill_result(res: Result<(), ElenchusError>) -> ExitCode {
+    match res {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("Error [{}]: {err}", err.code());
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
-    match &cli.command {
-        Command::SkillInstall(args) => {
-            return match skill_cmd::install(&args.harness, &args.dir) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(err) => {
-                    eprintln!("Error [{}]: {}", err.code(), err);
-                    ExitCode::FAILURE
-                }
-            };
-        }
-        Command::SkillUninstall(args) => {
-            return match skill_cmd::uninstall(&args.harness, &args.dir) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(err) => {
-                    eprintln!("Error [{}]: {}", err.code(), err);
-                    ExitCode::FAILURE
-                }
-            };
-        }
-        _ => {}
+    if let Command::SkillInstall(args) = &cli.command {
+        return run_skill_result(skill_cmd::install(&args.harness, &args.dir));
+    }
+    if let Command::SkillUninstall(args) = &cli.command {
+        return run_skill_result(skill_cmd::uninstall(&args.harness, &args.dir));
     }
 
     let data_dir = resolve_data_dir(cli.data_dir.clone());

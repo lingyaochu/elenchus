@@ -88,7 +88,7 @@ impl ReviewState {
     }
 
     pub fn retrievability(&self, now_unix: u64) -> f64 {
-        let elapsed_days = now_unix.saturating_sub(self.last_reviewed_at_unix) as f64 / SECS_PER_DAY;
+        let elapsed_days = elapsed_days_since(self.last_reviewed_at_unix, now_unix);
         let s = self.stability_days.max(MIN_STABILITY);
         1.0 / (1.0 + elapsed_days / (9.0 * s))
     }
@@ -99,7 +99,7 @@ impl ReviewState {
     }
 
     pub fn status(&self, now_unix: u64) -> ReviewStatus {
-        let elapsed_days = now_unix.saturating_sub(self.last_reviewed_at_unix) as f64 / SECS_PER_DAY;
+        let elapsed_days = elapsed_days_since(self.last_reviewed_at_unix, now_unix);
         let retrievability = self.retrievability(now_unix);
         let due_in_days = self.due_interval_days() - elapsed_days;
         let is_due = !self.retired && retrievability <= TARGET_RETENTION;
@@ -155,15 +155,22 @@ impl ReviewState {
     }
 }
 
+fn elapsed_days_since(from_unix: u64, now_unix: u64) -> f64 {
+    let elapsed_secs = now_unix.saturating_sub(from_unix);
+    let whole_days = u32::try_from(elapsed_secs / 86_400).unwrap_or(u32::MAX);
+    let rem_secs = u32::try_from(elapsed_secs % 86_400).unwrap_or(0);
+    f64::from(whole_days) + f64::from(rem_secs) / SECS_PER_DAY
+}
+
 pub fn format_days(days: f64) -> String {
     let abs = days.abs();
     if abs < 1.0 {
-        let hours = (abs * 24.0).round().max(1.0) as u64;
-        format!("{hours}h")
+        let hours = (abs * 24.0).round().max(1.0);
+        format!("{hours:.0}h")
     } else if abs < 10.0 {
         format!("{abs:.1}d")
     } else {
-        format!("{}d", abs.round() as u64)
+        format!("{:.0}d", abs.round())
     }
 }
 
@@ -185,7 +192,7 @@ mod tests {
         let rough = ReviewState::from_initial_session(1_000, 1, 1, false, vec![]);
 
         assert!(clean.stability_days > mid.stability_days);
-        assert_eq!(mid.stability_days, hard_pass.stability_days);
+        assert!((mid.stability_days - hard_pass.stability_days).abs() < f64::EPSILON);
         assert!(mid.stability_days > rough.stability_days);
         assert!(clean.difficulty < rough.difficulty);
     }

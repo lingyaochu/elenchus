@@ -1,0 +1,13 @@
+# Keep strict restriction lints on production code while permitting ergonomic assertions in tests.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+
+# Complexity and size guardrails to prevent monolithic functions.
+cognitive-complexity-threshold = 20
+too-many-lines-threshold = 80
+too-many-arguments-threshold = 6
+
+# Proper nouns in doc comments that should not require backticks.
+doc-valid-idents = ["OpenAI", "DeepSeek", ".."]

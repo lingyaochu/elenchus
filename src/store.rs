@@ -126,13 +126,15 @@ impl SessionStore {
             .into_iter()
             .filter(|s| s.status == SessionStatus::Active)
             .collect();
-        match active.len() {
-            0 => Err(ElenchusError::NoActiveSession),
-            1 => Ok(active.into_iter().next().unwrap()),
-            _ => {
-                let ids = active
-                    .iter()
-                    .map(|s| s.id.as_str())
+        let mut iter = active.into_iter();
+        match (iter.next(), iter.next()) {
+            (None, _) => Err(ElenchusError::NoActiveSession),
+            (Some(single), None) => Ok(single),
+            (Some(first), Some(second)) => {
+                let ids = [first, second]
+                    .into_iter()
+                    .chain(iter)
+                    .map(|s| s.id)
                     .collect::<Vec<_>>()
                     .join(", ");
                 Err(ElenchusError::AmbiguousSession { ids })
@@ -155,13 +157,15 @@ impl SessionStore {
             .into_iter()
             .filter(|s| s.status == SessionStatus::Paused)
             .collect();
-        match paused.len() {
-            0 => Err(ElenchusError::NoPausedSession),
-            1 => Ok(paused.into_iter().next().unwrap()),
-            _ => {
-                let ids = paused
-                    .iter()
-                    .map(|s| s.id.as_str())
+        let mut iter = paused.into_iter();
+        match (iter.next(), iter.next()) {
+            (None, _) => Err(ElenchusError::NoPausedSession),
+            (Some(single), None) => Ok(single),
+            (Some(first), Some(second)) => {
+                let ids = [first, second]
+                    .into_iter()
+                    .chain(iter)
+                    .map(|s| s.id)
                     .collect::<Vec<_>>()
                     .join(", ");
                 Err(ElenchusError::AmbiguousPausedSession { ids })
@@ -181,7 +185,7 @@ impl SessionStore {
     /// Create a fresh session with a collision-free ID.
     pub fn create_session(
         &self,
-        topic: String,
+        topic: &str,
         track: TrackKind,
         parent_id: Option<String>,
         parent_context: Option<ParentContext>,

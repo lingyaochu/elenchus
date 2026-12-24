@@ -1,25 +1,18 @@
 use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::PromptKey;
 use elenchus::review::format_days;
-use elenchus::session::{extract_module_topic, ParentContext, SessionStatus};
+use elenchus::session::{ParentContext, SessionStatus, extract_module_topic};
 use elenchus::telemetry::AbortReason;
 use elenchus::tracks::TrackKind;
 use elenchus::util::now_unix_secs;
 
-use crate::commands::review::settle_review_abort;
 use crate::commands::AppContext;
+use crate::commands::review::settle_review_abort;
 
 pub fn start(ctx: &AppContext<'_>, topic: &str, track: TrackKind) -> Result<(), ElenchusError> {
-    let session = ctx
-        .store
-        .create_session(topic.to_string(), track, None, None)?;
-    ctx.telemetry.record_transition(
-        &session,
-        "start",
-        "none",
-        session.data.phase_machine_name(),
-        0,
-    );
+    let session = ctx.store.create_session(topic, track, None, None)?;
+    ctx.telemetry
+        .record_transition(&session, "start", "none", session.phase_machine_name(), 0);
     ctx.print_turn(&session, true);
     Ok(())
 }
@@ -33,9 +26,9 @@ pub fn subsession(
     parent.reject_if_review("subsession")?;
 
     // Validate child topic before pausing parent.
-    let child =
-        ctx.store
-            .create_session(topic.to_string(), track, Some(parent.id.clone()), None)?;
+    let child = ctx
+        .store
+        .create_session(topic, track, Some(parent.id.clone()), None)?;
     let elapsed = parent.touch();
     parent.status = SessionStatus::Paused;
     parent.subsession_count += 1;
@@ -48,22 +41,15 @@ pub fn subsession(
         parent_phase,
         elapsed,
     );
-    ctx.telemetry.record_transition(
-        &child,
-        "subsession",
-        "none",
-        child.data.phase_machine_name(),
-        0,
-    );
+    ctx.telemetry
+        .record_transition(&child, "subsession", "none", child.phase_machine_name(), 0);
     ctx.print_turn(&child, true);
     Ok(())
 }
 
 pub fn seal(ctx: &mut AppContext<'_>, item: &str) -> Result<(), ElenchusError> {
     let (mut session, phase) = ctx.load_active(false)?;
-    session.reject_if_review("seal")?;
-
-    session.add_sealed(item.to_string())?;
+    session.add_sealed(item)?;
     ctx.commit_turn(&mut session, "seal", phase, false)
 }
 
@@ -94,15 +80,10 @@ pub fn unpack(
     };
     let session = ctx
         .store
-        .create_session(topic, track, None, Some(parent_ctx))?;
+        .create_session(&topic, track, None, Some(parent_ctx))?;
     ctx.store.save_completed(&completed)?;
-    ctx.telemetry.record_transition(
-        &session,
-        "unpack",
-        "none",
-        session.data.phase_machine_name(),
-        0,
-    );
+    ctx.telemetry
+        .record_transition(&session, "unpack", "none", session.phase_machine_name(), 0);
     ctx.print_turn(&session, true);
     Ok(())
 }
@@ -119,7 +100,7 @@ pub fn pause(ctx: &mut AppContext<'_>) -> Result<(), ElenchusError> {
         "Session `{}` (topic: \"{}\") paused in {}. Resume later with `elenchus resume --session {}`.",
         session.id,
         session.topic,
-        session.data.phase_display(),
+        session.phase_display(),
         session.id
     );
     Ok(())
@@ -133,10 +114,7 @@ pub fn resume(ctx: &mut AppContext<'_>) -> Result<(), ElenchusError> {
 
 pub fn finish(ctx: &mut AppContext<'_>, summary: &str) -> Result<(), ElenchusError> {
     let (mut session, from_phase) = ctx.load_active(false)?;
-    session.reject_if_review("finish")?;
-
-    session.data.as_theory_mut().finish()?;
-    let record = session.into_completed(summary.to_string())?;
+    let record = session.finish(summary)?;
     let elapsed = session.touch();
     ctx.store.save_completed(&record)?;
     ctx.telemetry
@@ -203,8 +181,8 @@ pub fn abort(ctx: &mut AppContext<'_>, reason: Option<AbortReason>) -> Result<()
     ctx.telemetry
         .record_transition(&session, "abort", from_phase, "aborted", elapsed);
 
-    if session.is_review() {
-        settle_review_abort(ctx, &session, reason)?;
+    if let Some(target) = session.review_of.as_ref() {
+        settle_review_abort(ctx, &session, target, reason)?;
     } else {
         ctx.telemetry
             .record_summary(&session, "aborted", reason, Some(from_phase));

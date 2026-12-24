@@ -1,6 +1,6 @@
 use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::PromptKey;
-use elenchus::review::{format_days, ReviewOutcome};
+use elenchus::review::{ReviewOutcome, ReviewTarget, format_days};
 use elenchus::session::Session;
 use elenchus::telemetry::AbortReason;
 use elenchus::util::now_unix_secs;
@@ -44,7 +44,9 @@ pub fn review(
         println!("No reviews due right now.");
         let upcoming = ctx.store.upcoming_reviews(now, 3)?;
         if !upcoming.is_empty() {
-            println!("Closest upcoming candidates (start manually with `elenchus review --id <id>`):");
+            println!(
+                "Closest upcoming candidates (start manually with `elenchus review --id <id>`):"
+            );
             for (c, st) in upcoming {
                 println!(
                     "  {} topic=\"{}\" (R={:.0}%, due in {})",
@@ -59,13 +61,8 @@ pub fn review(
     };
 
     let session = ctx.store.create_review_session(&completed, None)?;
-    ctx.telemetry.record_transition(
-        &session,
-        "review",
-        "none",
-        session.data.phase_machine_name(),
-        0,
-    );
+    ctx.telemetry
+        .record_transition(&session, "review", "none", session.phase_machine_name(), 0);
     ctx.print_turn(&session, true);
     Ok(())
 }
@@ -91,15 +88,11 @@ fn set_retired(ctx: &AppContext<'_>, id: &str, retired: bool) -> Result<(), Elen
 pub fn settle_review_pass(
     ctx: &AppContext<'_>,
     session: &mut Session,
+    target: &ReviewTarget,
     from_phase: &str,
 ) -> Result<(), ElenchusError> {
     let elapsed = session.touch();
-    let target = session
-        .review_of
-        .as_ref()
-        .expect("review session has review_of target")
-        .clone();
-    let theory = session.data.as_theory();
+    let theory = &session.theory;
     let outcome = theory.review_outcome();
     let now = now_unix_secs();
 
@@ -107,17 +100,21 @@ pub fn settle_review_pass(
     let before = completed.review.clone();
     let st_before = before.status(now);
 
-    completed.apply_review(outcome, now, &theory.tested_scenarios(), &theory.misconceptions);
+    completed.apply_review(
+        outcome,
+        now,
+        &theory.tested_scenarios(),
+        &theory.misconceptions,
+    );
     ctx.store.save_completed(&completed)?;
 
     ctx.telemetry
         .record_transition(session, "verify", from_phase, "finished", elapsed);
     ctx.telemetry.record_review_summary(
         session,
-        &completed.id,
+        &completed,
         &outcome.to_string(),
         &before,
-        &completed.review,
         &st_before,
     );
     ctx.store.delete(&session.id)?;
@@ -147,13 +144,10 @@ pub fn settle_review_pass(
 pub fn settle_review_abort(
     ctx: &AppContext<'_>,
     session: &Session,
+    target: &ReviewTarget,
     reason: Option<AbortReason>,
 ) -> Result<(), ElenchusError> {
-    let target = session
-        .review_of
-        .as_ref()
-        .expect("review session has review_of target");
-    let theory = session.data.as_theory();
+    let theory = &session.theory;
     let record_lapse = reason == Some(AbortReason::Forgotten) || theory.had_verify_lapse();
     let now = now_unix_secs();
 
@@ -171,14 +165,8 @@ pub fn settle_review_abort(
     if record_lapse {
         completed.apply_review(ReviewOutcome::Lapse, now, &[], &theory.misconceptions);
         ctx.store.save_completed(&completed)?;
-        ctx.telemetry.record_review_summary(
-            session,
-            &completed.id,
-            "lapse",
-            &before,
-            &completed.review,
-            &st_before,
-        );
+        ctx.telemetry
+            .record_review_summary(session, &completed, "lapse", &before, &st_before);
         println!(
             "Review session `{}` aborted (lapse recorded for `{}`: stability {} -> {}, next review in ~{}).",
             session.id,
@@ -188,14 +176,8 @@ pub fn settle_review_abort(
             format_days(completed.review.due_interval_days())
         );
     } else {
-        ctx.telemetry.record_review_summary(
-            session,
-            &completed.id,
-            "aborted",
-            &before,
-            &before,
-            &st_before,
-        );
+        ctx.telemetry
+            .record_review_summary(session, &completed, "aborted", &before, &st_before);
         println!(
             "Review session `{}` (topic: \"{}\") aborted without changing DSR state.",
             session.id, session.topic

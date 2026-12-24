@@ -49,7 +49,10 @@ pub fn uninstall(harnesses: &[Harness], custom_dirs: &[PathBuf]) -> Result<(), E
         if uninstall_from_dir(&target.skill_dir)? {
             println!("Removed: {} ({labels})", target.skill_file().display());
         } else {
-            println!("Not installed: {} ({labels})", target.skill_file().display());
+            println!(
+                "Not installed: {} ({labels})",
+                target.skill_file().display()
+            );
         }
     }
 

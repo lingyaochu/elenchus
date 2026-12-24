@@ -3,9 +3,10 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ElenchusError;
-use crate::review::{format_days, ReviewOutcome, ReviewState, ReviewTarget};
-use crate::tracks::theory::{CognitiveLevel, Slice, SliceStatus, TheoryState};
-use crate::tracks::{TrackData, TrackKind};
+use crate::prompt_loader::PromptLoader;
+use crate::review::{ReviewOutcome, ReviewState, ReviewTarget, format_days};
+use crate::tracks::TrackKind;
+use crate::tracks::theory::{CognitiveLevel, Phase, Slice, SliceStatus, TheoryState};
 use crate::util::{format_utc_iso8601, gen_session_id, now_unix_secs};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,7 +90,7 @@ impl CompletedSession {
     pub fn matches_query(&self, query: &str) -> bool {
         let terms: Vec<String> = query
             .split_whitespace()
-            .map(|t| t.to_lowercase())
+            .map(str::to_lowercase)
             .filter(|t| !t.is_empty())
             .collect();
         if terms.is_empty() {
@@ -141,7 +142,7 @@ impl CompletedSession {
             if let Some(parent) = all_completed.iter().find(|c| c.id == *pid) {
                 lines.push(format!("Parent Session: {} (\"{}\")", pid, parent.topic));
             } else {
-                lines.push(format!("Parent Session: {}", pid));
+                lines.push(format!("Parent Session: {pid}"));
             }
         }
         if let Some(ctx) = &self.unpacked_from {
@@ -201,10 +202,17 @@ impl CompletedSession {
                 self.misconceptions.len()
             ));
             for m in &self.misconceptions {
-                lines.push(format!("  - {}", m));
+                lines.push(format!("  - {m}"));
             }
         }
 
+        self.append_review_detail(&mut lines);
+        self.append_lineage_detail(all_completed, &mut lines);
+
+        lines.join("\n")
+    }
+
+    fn append_review_detail(&self, lines: &mut Vec<String>) {
         let status = self.review.status(now_unix_secs());
         let due_label = if status.retired {
             "retired".to_string()
@@ -228,10 +236,12 @@ impl CompletedSession {
                 self.review.tested_scenarios.len()
             ));
             for s in &self.review.tested_scenarios {
-                lines.push(format!("  - {}", s));
+                lines.push(format!("  - {s}"));
             }
         }
+    }
 
+    fn append_lineage_detail(&self, all_completed: &[CompletedSession], lines: &mut Vec<String>) {
         let subsessions: Vec<&CompletedSession> = all_completed
             .iter()
             .filter(|c| c.parent_id.as_deref() == Some(self.id.as_str()))
@@ -248,8 +258,7 @@ impl CompletedSession {
             .filter(|c| {
                 c.unpacked_from
                     .as_ref()
-                    .map(|ctx| ctx.from_session_id == self.id)
-                    .unwrap_or(false)
+                    .is_some_and(|ctx| ctx.from_session_id == self.id)
             })
             .collect();
         if !unpacked_children.is_empty() {
@@ -258,8 +267,6 @@ impl CompletedSession {
                 lines.push(format!("  - {} \"{}\"", child.id, child.topic));
             }
         }
-
-        lines.join("\n")
     }
 }
 
@@ -307,13 +314,14 @@ pub struct Session {
     pub sealed_count: u32,
     #[serde(default)]
     pub pause_count: u32,
+    pub track: TrackKind,
     #[serde(flatten)]
-    pub data: TrackData,
+    pub theory: TheoryState,
 }
 
 impl Session {
     pub fn new(
-        topic: String,
+        topic: &str,
         track: TrackKind,
         parent_id: Option<String>,
         parent_context: Option<ParentContext>,
@@ -339,7 +347,8 @@ impl Session {
             subsession_count: 0,
             sealed_count: 0,
             pause_count: 0,
-            data: TrackData::new(track),
+            track,
+            theory: TheoryState::new_probe(),
         })
     }
 
@@ -375,8 +384,17 @@ impl Session {
             subsession_count: 0,
             sealed_count: 0,
             pause_count: 0,
-            data: TrackData::Theory(theory),
+            track: completed.track,
+            theory,
         })
+    }
+
+    pub fn phase_display(&self) -> String {
+        self.theory.phase.to_string()
+    }
+
+    pub fn phase_machine_name(&self) -> &'static str {
+        self.theory.phase.machine_name()
     }
 
     pub fn is_review(&self) -> bool {
@@ -392,7 +410,7 @@ impl Session {
         Ok(())
     }
 
-    pub fn set_topic(&mut self, topic: String) -> Result<(), ElenchusError> {
+    pub fn set_topic(&mut self, topic: &str) -> Result<(), ElenchusError> {
         let topic = topic.trim().to_string();
         if topic.is_empty() {
             return Err(ElenchusError::EmptyField { field: "topic" });
@@ -413,7 +431,8 @@ impl Session {
         now_unix_secs().saturating_sub(self.created_at_unix)
     }
 
-    pub fn add_sealed(&mut self, item: String) -> Result<(), ElenchusError> {
+    pub fn add_sealed(&mut self, item: &str) -> Result<(), ElenchusError> {
+        self.reject_if_review("seal")?;
         let item = item.trim().to_string();
         if item.is_empty() {
             return Err(ElenchusError::EmptyField { field: "item" });
@@ -425,7 +444,81 @@ impl Session {
         Ok(())
     }
 
-    pub fn into_completed(&self, summary: String) -> Result<CompletedSession, ElenchusError> {
+    pub fn anchor(
+        &mut self,
+        level: CognitiveLevel,
+        topic: Option<&str>,
+        slices: &[String],
+        seal: &[String],
+    ) -> Result<(), ElenchusError> {
+        self.reject_if_review("anchor")?;
+        if let Some(refined) = topic {
+            self.set_topic(refined)?;
+        }
+        for item in seal {
+            self.add_sealed(item)?;
+        }
+        self.theory.anchor(level, slices.to_vec())
+    }
+
+    pub fn advance(
+        &mut self,
+        complete: &[u32],
+        prune: &[u32],
+        replan: Option<&[String]>,
+        verify_count: Option<u8>,
+    ) -> Result<(), ElenchusError> {
+        self.reject_if_review("advance")?;
+        self.theory.advance(
+            complete,
+            prune,
+            replan.map(<[String]>::to_vec),
+            verify_count,
+        )
+    }
+
+    pub fn verify(
+        &mut self,
+        pass: bool,
+        reason: Option<&str>,
+        scenario: Option<&str>,
+        hard: bool,
+    ) -> Result<bool, ElenchusError> {
+        let is_review = self.is_review();
+        self.theory.verify(
+            pass,
+            reason.map(str::to_string),
+            scenario.map(str::to_string),
+            hard,
+            is_review,
+        )
+    }
+
+    pub fn enter_dissonance(&mut self, reason: &str) -> Result<(), ElenchusError> {
+        let is_review = self.is_review();
+        self.theory.enter_dissonance(reason, is_review)
+    }
+
+    pub fn record_dissonance_fail(&mut self) -> Result<u8, ElenchusError> {
+        let is_review = self.is_review();
+        self.theory.record_dissonance_fail(is_review)
+    }
+
+    pub fn resolve_dissonance(
+        &mut self,
+        level: Option<CognitiveLevel>,
+    ) -> Result<Phase, ElenchusError> {
+        let is_review = self.is_review();
+        self.theory.resolve_dissonance(level, is_review)
+    }
+
+    pub fn finish(&mut self, summary: &str) -> Result<CompletedSession, ElenchusError> {
+        self.reject_if_review("finish")?;
+        self.theory.finish()?;
+        self.into_completed(summary)
+    }
+
+    pub fn into_completed(&self, summary: &str) -> Result<CompletedSession, ElenchusError> {
         let cleaned_summary = summary.trim().to_string();
         if cleaned_summary.is_empty() {
             return Err(ElenchusError::EmptyField { field: "summary" });
@@ -434,14 +527,14 @@ impl Session {
         let sealed = self
             .sealed
             .iter()
-            .enumerate()
-            .map(|(idx, item)| SealedItem {
-                id: (idx + 1) as u32,
+            .zip(1u32..)
+            .map(|(item, id)| SealedItem {
+                id,
                 item: item.clone(),
                 unpacked: false,
             })
             .collect();
-        let theory = self.data.as_theory();
+        let theory = &self.theory;
         let dissonance_total = theory.metrics.dissonance_from_b
             + theory.metrics.dissonance_from_c
             + theory.metrics.dissonance_from_e;
@@ -455,7 +548,7 @@ impl Session {
         Ok(CompletedSession {
             id: self.id.clone(),
             topic: self.topic.clone(),
-            track: self.data.kind(),
+            track: self.track,
             summary: cleaned_summary,
             final_level: theory.cognitive_level,
             slices: theory.slices.clone(),
@@ -475,14 +568,11 @@ impl Session {
         lines.push("=== PROGRESS ===".to_string());
         lines.push(format!(
             "Session: {} [{}] (track: {})",
-            self.id,
-            self.status,
-            self.data.kind()
+            self.id, self.status, self.track
         ));
         if let Some(pid) = &self.parent_id {
             lines.push(format!(
-                "Parent Session: {} (paused until this subsession finishes)",
-                pid
+                "Parent Session: {pid} (paused until this subsession finishes)"
             ));
         }
         lines.push(format!("Topic: {}", self.topic));
@@ -518,8 +608,16 @@ impl Session {
                 lines.push(format!("  #{}: {}", idx + 1, item));
             }
         }
-        lines.extend(self.data.format_progress_lines(self.is_review()));
+        lines.extend(self.theory.format_progress_lines(self.is_review()));
         lines.join("\n")
+    }
+
+    pub fn render_turn(&self, prompts: &PromptLoader, include_principles: bool) -> String {
+        format!(
+            "{}\n\n=== DIRECTIVE ===\n{}",
+            self.format_progress(),
+            self.theory.render_directive(prompts, include_principles)
+        )
     }
 }
 
@@ -534,4 +632,21 @@ pub fn extract_module_topic(sealed_item: &str) -> String {
         }
     }
     trimmed.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_json_preserves_flat_track_and_theory_fields() {
+        let session = Session::new("Entropy", TrackKind::Theory, None, None).unwrap();
+        let val = serde_json::to_value(&session).unwrap();
+        assert_eq!(val["track"], "theory");
+        assert_eq!(val["phase"], "probe");
+        assert_eq!(val["cognitive_level"], "unknown");
+
+        let decoded: Session = serde_json::from_value(val).unwrap();
+        assert_eq!(decoded, session);
+    }
 }

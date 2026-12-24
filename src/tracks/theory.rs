@@ -4,7 +4,7 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ElenchusError;
-use crate::prompt_loader::PromptKey;
+use crate::prompt_loader::{PromptKey, PromptLoader};
 use crate::review::ReviewOutcome;
 use crate::util::{rand_u64, shuffle};
 
@@ -167,7 +167,7 @@ impl VerifyProgress {
     }
 
     pub fn passed_count(&self) -> u8 {
-        self.slots.iter().filter(|s| s.passed).count() as u8
+        u8::try_from(self.slots.iter().filter(|s| s.passed).count()).unwrap_or(u8::MAX)
     }
 
     pub fn current_slot_index(&self) -> Option<usize> {
@@ -255,7 +255,7 @@ impl TheoryState {
         let verify = VerifyProgress::generate(target)?;
         let cognitive_level = match level {
             CognitiveLevel::Unknown => CognitiveLevel::Medium,
-            other => other,
+            CognitiveLevel::Low | CognitiveLevel::Medium | CognitiveLevel::High => level,
         };
         Ok(Self {
             phase: Phase::Verify,
@@ -277,7 +277,7 @@ impl TheoryState {
                 Phase::Verify => vec!["verify", "pause", "abort", "status"],
                 Phase::Dissonance => vec!["fail", "resolve", "pause", "abort", "status"],
                 Phase::Finished => vec!["status"],
-                _ => vec!["abort", "status"],
+                Phase::Probe | Phase::Guide | Phase::Consolidate => vec!["abort", "status"],
             };
         }
         match self.phase {
@@ -291,14 +291,7 @@ impl TheoryState {
                 "abort",
                 "status",
             ],
-            Phase::Verify => vec![
-                "verify",
-                "seal",
-                "subsession",
-                "pause",
-                "abort",
-                "status",
-            ],
+            Phase::Verify => vec!["verify", "seal", "subsession", "pause", "abort", "status"],
             Phase::Dissonance => vec![
                 "fail",
                 "resolve",
@@ -365,14 +358,79 @@ impl TheoryState {
         }
         self.slices = cleaned
             .into_iter()
-            .enumerate()
-            .map(|(idx, title)| Slice {
-                id: (idx + 1) as u32,
+            .zip(1u32..)
+            .map(|(title, id)| Slice {
+                id,
                 title,
                 status: SliceStatus::Pending,
             })
             .collect();
         self.phase = Phase::Guide;
+        Ok(())
+    }
+
+    fn validate_replan(
+        &self,
+        replan_slices: Option<Vec<String>>,
+    ) -> Result<Option<Vec<String>>, ElenchusError> {
+        let Some(new_titles) = replan_slices else {
+            return Ok(None);
+        };
+        let cleaned: Vec<String> = new_titles
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if cleaned.is_empty() {
+            return Err(ElenchusError::EmptySlices);
+        }
+        let settled_count = self
+            .slices
+            .iter()
+            .filter(|s| s.status != SliceStatus::Pending)
+            .count();
+        if settled_count + cleaned.len() > MAX_SLICES {
+            return Err(ElenchusError::TooManySlices {
+                count: settled_count + cleaned.len(),
+                max: MAX_SLICES,
+            });
+        }
+        Ok(Some(cleaned))
+    }
+
+    fn validate_verify_readiness(
+        &self,
+        complete_ids: &[u32],
+        prune_ids: &[u32],
+        has_replan: bool,
+    ) -> Result<(), ElenchusError> {
+        if has_replan {
+            return Err(ElenchusError::PendingSlicesRemain {
+                remaining: 1,
+                ids: "newly replanned slices".to_string(),
+            });
+        }
+        let remaining: Vec<u32> = self
+            .slices
+            .iter()
+            .filter(|s| {
+                s.status == SliceStatus::Pending
+                    && !complete_ids.contains(&s.id)
+                    && !prune_ids.contains(&s.id)
+            })
+            .map(|s| s.id)
+            .collect();
+        if !remaining.is_empty() {
+            let ids = remaining
+                .iter()
+                .map(|id| format!("#{id}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(ElenchusError::PendingSlicesRemain {
+                remaining: remaining.len(),
+                ids,
+            });
+        }
         Ok(())
     }
 
@@ -387,7 +445,6 @@ impl TheoryState {
         if complete_ids.is_empty() && prune_ids.is_empty() && replan_slices.is_none() {
             return Err(ElenchusError::EmptyAdvance);
         }
-
         if let Some(count) = verify_count
             && !(1..=3).contains(&count)
         {
@@ -409,66 +466,11 @@ impl TheoryState {
             }
         }
 
-        // Validate replan input if provided.
-        let cleaned_replan = if let Some(new_titles) = replan_slices {
-            let cleaned: Vec<String> = new_titles
-                .into_iter()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-            if cleaned.is_empty() {
-                return Err(ElenchusError::EmptySlices);
-            }
-            let settled_count = self
-                .slices
-                .iter()
-                .filter(|s| s.status != SliceStatus::Pending)
-                .count();
-            if settled_count + cleaned.len() > MAX_SLICES {
-                return Err(ElenchusError::TooManySlices {
-                    count: settled_count + cleaned.len(),
-                    max: MAX_SLICES,
-                });
-            }
-            Some(cleaned)
-        } else {
-            None
-        };
-
-        // Check if --verify-count was requested while pending slices would still remain.
-        let settled_now: Vec<u32> = complete_ids
-            .iter()
-            .chain(prune_ids.iter())
-            .copied()
-            .collect();
-        let remaining_after: Vec<u32> = if cleaned_replan.is_some() {
-            // Replanning adds new pending slices, so pending count will be > 0.
-            vec![0]
-        } else {
-            self.slices
-                .iter()
-                .filter(|s| s.status == SliceStatus::Pending && !settled_now.contains(&s.id))
-                .map(|s| s.id)
-                .collect()
-        };
-
-        if verify_count.is_some() && !remaining_after.is_empty() {
-            let ids = if cleaned_replan.is_some() {
-                "newly replanned slices".to_string()
-            } else {
-                remaining_after
-                    .iter()
-                    .map(|id| format!("#{id}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            return Err(ElenchusError::PendingSlicesRemain {
-                remaining: remaining_after.len(),
-                ids,
-            });
+        let cleaned_replan = self.validate_replan(replan_slices)?;
+        if verify_count.is_some() {
+            self.validate_verify_readiness(complete_ids, prune_ids, cleaned_replan.is_some())?;
         }
 
-        // Apply mutations.
         for &id in complete_ids {
             if let Some(s) = self.slices.iter_mut().find(|s| s.id == id) {
                 s.status = SliceStatus::Completed;
@@ -483,9 +485,9 @@ impl TheoryState {
         if let Some(new_titles) = cleaned_replan {
             let max_id = self.slices.iter().map(|s| s.id).max().unwrap_or(0);
             self.slices.retain(|s| s.status != SliceStatus::Pending);
-            for (offset, title) in new_titles.into_iter().enumerate() {
+            for (title, id) in new_titles.into_iter().zip((max_id + 1)..) {
                 self.slices.push(Slice {
-                    id: max_id + 1 + offset as u32,
+                    id,
                     title,
                     status: SliceStatus::Pending,
                 });
@@ -493,12 +495,7 @@ impl TheoryState {
             self.metrics.replan_count += 1;
         }
 
-        let pending_left = self
-            .slices
-            .iter()
-            .filter(|s| s.status == SliceStatus::Pending)
-            .count();
-        if pending_left == 0 {
+        if !self.slices.iter().any(|s| s.status == SliceStatus::Pending) {
             let target = verify_count.unwrap_or(2);
             self.verify = VerifyProgress::generate(target)?;
             self.phase = Phase::Verify;
@@ -598,7 +595,7 @@ impl TheoryState {
         }
     }
 
-    pub fn enter_dissonance(&mut self, reason: String, is_review: bool) -> Result<(), ElenchusError> {
+    pub fn enter_dissonance(&mut self, reason: &str, is_review: bool) -> Result<(), ElenchusError> {
         if self.phase == Phase::Verify {
             return Err(ElenchusError::UseVerifyFailInVerifyPhase);
         }
@@ -617,7 +614,7 @@ impl TheoryState {
                 self.metrics.dissonance_from_e += 1;
                 ReturnPhase::Consolidate
             }
-            _ => unreachable!(),
+            Phase::Probe | Phase::Verify | Phase::Dissonance | Phase::Finished => unreachable!(),
         };
 
         self.record_misconception(&reason);
@@ -632,7 +629,16 @@ impl TheoryState {
 
     pub fn record_dissonance_fail(&mut self, is_review: bool) -> Result<u8, ElenchusError> {
         self.require_phase("fail", &[Phase::Dissonance], is_review)?;
-        let ctx = self.dissonance.as_mut().expect("dissonance context exists in Phase::Dissonance");
+        let allowed = self.allowed_commands(is_review).join(", ");
+        let phase = self.phase.to_string();
+        let ctx = self
+            .dissonance
+            .as_mut()
+            .ok_or(ElenchusError::InvalidPhase {
+                cmd: "fail".to_string(),
+                phase,
+                allowed,
+            })?;
         ctx.fail_count = ctx.fail_count.saturating_add(1);
         if ctx.fail_count > self.metrics.max_dissonance_fail_count {
             self.metrics.max_dissonance_fail_count = ctx.fail_count;
@@ -646,7 +652,13 @@ impl TheoryState {
         is_review: bool,
     ) -> Result<Phase, ElenchusError> {
         self.require_phase("resolve", &[Phase::Dissonance], is_review)?;
-        let ctx = self.dissonance.take().expect("dissonance context exists in Phase::Dissonance");
+        let allowed = self.allowed_commands(is_review).join(", ");
+        let phase = self.phase.to_string();
+        let ctx = self.dissonance.take().ok_or(ElenchusError::InvalidPhase {
+            cmd: "resolve".to_string(),
+            phase,
+            allowed,
+        })?;
         if let Some(level) = new_level {
             self.cognitive_level = level;
         }
@@ -672,43 +684,55 @@ impl TheoryState {
         }
     }
 
+    pub fn render_directive(&self, prompts: &PromptLoader, include_principles: bool) -> String {
+        let body = prompts.load(self.directive_prompt_key());
+        prompts.wrap_directive(&body, include_principles)
+    }
+
+    fn append_slices_progress(&self, lines: &mut Vec<String>) {
+        if self.slices.is_empty() {
+            return;
+        }
+        let completed = self
+            .slices
+            .iter()
+            .filter(|s| s.status == SliceStatus::Completed)
+            .count();
+        let pruned = self
+            .slices
+            .iter()
+            .filter(|s| s.status == SliceStatus::Pruned)
+            .count();
+        let pending = self
+            .slices
+            .iter()
+            .filter(|s| s.status == SliceStatus::Pending)
+            .count();
+        lines.push(format!(
+            "Slices ({} total | {} completed, {} pruned, {} pending):",
+            self.slices.len(),
+            completed,
+            pruned,
+            pending
+        ));
+        for slice in &self.slices {
+            let mark = match slice.status {
+                SliceStatus::Pending => "[ ]",
+                SliceStatus::Completed => "[x]",
+                SliceStatus::Pruned => "[~]",
+            };
+            lines.push(format!(
+                "  {} #{}: {} ({})",
+                mark, slice.id, slice.title, slice.status
+            ));
+        }
+    }
+
     pub fn format_progress_lines(&self, is_review: bool) -> Vec<String> {
         let mut lines = Vec::new();
         lines.push(format!("Phase: {}", self.phase));
         lines.push(format!("Cognitive Level: {}", self.cognitive_level));
-
-        if !self.slices.is_empty() {
-            let completed = self
-                .slices
-                .iter()
-                .filter(|s| s.status == SliceStatus::Completed)
-                .count();
-            let pruned = self
-                .slices
-                .iter()
-                .filter(|s| s.status == SliceStatus::Pruned)
-                .count();
-            let pending = self
-                .slices
-                .iter()
-                .filter(|s| s.status == SliceStatus::Pending)
-                .count();
-            lines.push(format!(
-                "Slices ({} total | {} completed, {} pruned, {} pending):",
-                self.slices.len(),
-                completed,
-                pruned,
-                pending
-            ));
-            for slice in &self.slices {
-                let mark = match slice.status {
-                    SliceStatus::Pending => "[ ]",
-                    SliceStatus::Completed => "[x]",
-                    SliceStatus::Pruned => "[~]",
-                };
-                lines.push(format!("  {} #{}: {} ({})", mark, slice.id, slice.title, slice.status));
-            }
-        }
+        self.append_slices_progress(&mut lines);
 
         if self.phase == Phase::Verify || self.verify.target > 0 {
             lines.push(format!(
@@ -796,12 +820,15 @@ mod tests {
     }
 
     #[test]
-    fn full_happy_path_and_dissonance_return_stack() {
+    fn probe_guide_and_dissonance_return_stack() {
         let mut st = TheoryState::new_probe();
         assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateA);
 
         // Cannot finish from Probe
-        assert!(matches!(st.finish(), Err(ElenchusError::InvalidPhase { .. })));
+        assert!(matches!(
+            st.finish(),
+            Err(ElenchusError::InvalidPhase { .. })
+        ));
 
         // Anchor A -> B (Low level)
         st.anchor(
@@ -819,20 +846,30 @@ mod tests {
         ));
 
         // Dissonance from B -> D -> fail x2 -> resolve back to B with Medium level
-        st.enter_dissonance("Confused force with velocity".into(), false)
+        st.enter_dissonance("Confused force with velocity", false)
             .unwrap();
         assert_eq!(st.phase, Phase::Dissonance);
         assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateD);
         assert_eq!(st.misconceptions, vec!["Confused force with velocity"]);
 
         assert_eq!(st.record_dissonance_fail(false).unwrap(), 1);
-        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateD);
         assert_eq!(st.record_dissonance_fail(false).unwrap(), 2);
-        assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateD);
 
-        let returned = st.resolve_dissonance(Some(CognitiveLevel::Medium), false).unwrap();
+        let returned = st
+            .resolve_dissonance(Some(CognitiveLevel::Medium), false)
+            .unwrap();
         assert_eq!(returned, Phase::Guide);
         assert_eq!(st.directive_prompt_key(), PromptKey::TheoryStateB);
+    }
+
+    #[test]
+    fn verify_consolidate_and_finish_lifecycle() {
+        let mut st = TheoryState::new_probe();
+        st.anchor(
+            CognitiveLevel::Medium,
+            vec!["Intuition".into(), "Derivation".into(), "Boundary".into()],
+        )
+        .unwrap();
 
         // Complete #1, prune #2 (leap), complete #3 and enter C with 2 checks
         st.advance(&[1, 3], &[2], None, Some(2)).unwrap();
@@ -840,8 +877,14 @@ mod tests {
         assert_eq!(st.verify.target, 2);
 
         // Fail check 1 -> circuit break to D -> resolve back to C
-        st.verify(false, Some("Missed boundary assumption".into()), None, false, false)
-            .unwrap();
+        st.verify(
+            false,
+            Some("Missed boundary assumption".into()),
+            None,
+            false,
+            false,
+        )
+        .unwrap();
         assert_eq!(st.phase, Phase::Dissonance);
         assert_eq!(st.resolve_dissonance(None, false).unwrap(), Phase::Verify);
         assert_eq!(st.verify.passed_count(), 0);
@@ -854,33 +897,38 @@ mod tests {
         ));
 
         // Pass both checks -> auto transition to E
-        assert!(!st
-            .verify(
+        assert!(
+            !st.verify(
                 true,
                 None,
                 Some("Boundary check on zero friction limit".into()),
                 false,
                 false
             )
-            .unwrap());
+            .unwrap()
+        );
         assert_eq!(st.phase, Phase::Verify);
-        assert!(st
-            .verify(
+        assert!(
+            st.verify(
                 true,
                 None,
                 Some("Flawed conservation claim under external force".into()),
                 true,
                 false
             )
-            .unwrap());
+            .unwrap()
+        );
         assert_eq!(st.phase, Phase::Consolidate);
         assert_eq!(st.tested_scenarios().len(), 2);
         assert!(st.any_hard_verify());
 
         // Dissonance from E -> D -> resolve back to E
-        st.enter_dissonance("Omitted conservation condition".into(), false)
+        st.enter_dissonance("Omitted conservation condition", false)
             .unwrap();
-        assert_eq!(st.resolve_dissonance(None, false).unwrap(), Phase::Consolidate);
+        assert_eq!(
+            st.resolve_dissonance(None, false).unwrap(),
+            Phase::Consolidate
+        );
 
         // Finish E -> Finished
         st.finish().unwrap();

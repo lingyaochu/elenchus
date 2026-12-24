@@ -65,14 +65,19 @@ impl PromptLoader {
         key.embedded().to_string()
     }
 
-    pub fn render_directive(&self, active_key: PromptKey, include_principles: bool) -> String {
+    pub fn wrap_directive(&self, active_body: &str, include_principles: bool) -> String {
         let mut parts = Vec::new();
-        parts.push(self.load(active_key).trim().to_string());
+        parts.push(active_body.trim().to_string());
         if include_principles {
             parts.push(self.load(PromptKey::CommonPrinciples).trim().to_string());
         }
         parts.push(self.load(PromptKey::CommonRedlines).trim().to_string());
         parts.join("\n\n---\n\n")
+    }
+
+    pub fn render_directive(&self, active_key: PromptKey, include_principles: bool) -> String {
+        let body = self.load(active_key);
+        self.wrap_directive(&body, include_principles)
     }
 }
 

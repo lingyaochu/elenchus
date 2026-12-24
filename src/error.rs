@@ -2,7 +2,9 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ElenchusError {
-    #[error("No active session found. Start one with `elenchus start --topic \"<topic>\"` or inspect paused sessions with `elenchus list`.")]
+    #[error(
+        "No active session found. Start one with `elenchus start --topic \"<topic>\"` or inspect paused sessions with `elenchus list`."
+    )]
     NoActiveSession,
 
     #[error("No paused session found to resume. Inspect sessions with `elenchus list`.")]
@@ -11,13 +13,19 @@ pub enum ElenchusError {
     #[error("Multiple active sessions found ({ids}). Specify one with `--session <id>`.")]
     AmbiguousSession { ids: String },
 
-    #[error("Multiple paused sessions found ({ids}). Specify one with `elenchus resume --session <id>`.")]
+    #[error(
+        "Multiple paused sessions found ({ids}). Specify one with `elenchus resume --session <id>`."
+    )]
     AmbiguousPausedSession { ids: String },
 
-    #[error("Session `{id}` not found. Run `elenchus list` or `elenchus history` to inspect existing sessions.")]
+    #[error(
+        "Session `{id}` not found. Run `elenchus list` or `elenchus history` to inspect existing sessions."
+    )]
     SessionNotFound { id: String },
 
-    #[error("Session `{id}` is paused (status: Paused). Finish or abort its subsession, or run `elenchus resume --session {id}` first.")]
+    #[error(
+        "Session `{id}` is paused (status: Paused). Finish or abort its subsession, or run `elenchus resume --session {id}` first."
+    )]
     SessionPaused { id: String },
 
     #[error("Session `{id}` is already active.")]
@@ -30,22 +38,32 @@ pub enum ElenchusError {
         allowed: String,
     },
 
-    #[error("In phase `Verify`, use `elenchus verify --result fail --reason \"<err>\"` instead of `dissonance`.")]
+    #[error(
+        "In phase `Verify`, use `elenchus verify --result fail --reason \"<err>\"` instead of `dissonance`."
+    )]
     UseVerifyFailInVerifyPhase,
 
     #[error("`anchor` requires at least one non-empty learning slice via `--slices`.")]
     EmptySlices,
 
-    #[error("Too many slices ({count}; max {max}). Lock this session to one abstraction layer (3-4 cohesive slices) and encapsulate lower-level details with `--seal`.")]
+    #[error(
+        "Too many slices ({count}; max {max}). Lock this session to one abstraction layer (3-4 cohesive slices) and encapsulate lower-level details with `--seal`."
+    )]
     TooManySlices { count: usize, max: usize },
 
-    #[error("No completed sessions found. Complete a session with `elenchus finish --summary \"...\"` first.")]
+    #[error(
+        "No completed sessions found. Complete a session with `elenchus finish --summary \"...\"` first."
+    )]
     NoCompletedSession,
 
-    #[error("Completed session `{id}` not found. Run `elenchus history` to inspect completed sessions.")]
+    #[error(
+        "Completed session `{id}` not found. Run `elenchus history` to inspect completed sessions."
+    )]
     CompletedSessionNotFound { id: String },
 
-    #[error("No completed session with pending sealed modules found to unpack. Run `elenchus list` or `elenchus history` to inspect completed sessions.")]
+    #[error(
+        "No completed session with pending sealed modules found to unpack. Run `elenchus list` or `elenchus history` to inspect completed sessions."
+    )]
     NoUnpackableSession,
 
     #[error("Sealed module #{id} does not exist in completed session `{session_id}`.")]
@@ -60,7 +78,9 @@ pub enum ElenchusError {
     #[error("Slice id #{id} is already `{status}` and cannot be marked again.")]
     SliceAlreadySettled { id: u32, status: String },
 
-    #[error("Cannot enter Verify: {remaining} pending slice(s) remain ({ids}). Complete or prune them first.")]
+    #[error(
+        "Cannot enter Verify: {remaining} pending slice(s) remain ({ids}). Complete or prune them first."
+    )]
     PendingSlicesRemain { remaining: usize, ids: String },
 
     #[error("Verify count must be between 1 and 3 (got {count}).")]
@@ -72,7 +92,9 @@ pub enum ElenchusError {
     #[error("`verify --result pass` requires `--scenario \"<one-line scenario summary>\"`.")]
     MissingScenario,
 
-    #[error("An active session ({ids}) is already running. Pause it with `elenchus pause` before starting a review.")]
+    #[error(
+        "An active session ({ids}) is already running. Pause it with `elenchus pause` before starting a review."
+    )]
     ActiveSessionExists { ids: String },
 
     #[error("Command `{cmd}` is not available in a cold review session.")]
@@ -84,7 +106,9 @@ pub enum ElenchusError {
     #[error("Empty input for `{field}` is not allowed.")]
     EmptyField { field: &'static str },
 
-    #[error("Could not determine home directory (set `HOME` or `USERPROFILE`, or pass `--dir <skills-dir>`).")]
+    #[error(
+        "Could not determine home directory (set `HOME` or `USERPROFILE`, or pass `--dir <skills-dir>`)."
+    )]
     HomeDirNotFound,
 
     #[error("I/O error: {0}")]

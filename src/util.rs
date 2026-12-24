@@ -8,13 +8,12 @@ static ENTROPY_COUNTER: AtomicU64 = AtomicU64::new(1);
 pub fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Format a Unix timestamp (seconds since 1970-01-01T00:00:00Z) as ISO-8601 UTC.
 pub fn format_utc_iso8601(unix_secs: u64) -> String {
-    let days = (unix_secs / 86_400) as i64;
+    let days = (unix_secs / 86_400).cast_signed();
     let secs_of_day = unix_secs % 86_400;
     let hour = secs_of_day / 3600;
     let minute = (secs_of_day % 3600) / 60;
@@ -23,9 +22,9 @@ pub fn format_utc_iso8601(unix_secs: u64) -> String {
     // Howard Hinnant's civil-from-days algorithm
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
+    let doe = (z - era * 146_097).cast_unsigned();
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
+    let y = yoe.cast_signed() + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
@@ -40,8 +39,7 @@ pub fn rand_u64() -> u64 {
     let mut hasher = rs.build_hasher();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_nanos());
     let seq = ENTROPY_COUNTER.fetch_add(1, Ordering::Relaxed);
     hasher.write_u128(nanos);
     hasher.write_u64(seq);
@@ -59,7 +57,8 @@ pub fn shuffle<T>(items: &mut [T]) {
         return;
     }
     for i in (1..items.len()).rev() {
-        let j = (rand_u64() as usize) % (i + 1);
+        let bound = u64::try_from(i + 1).unwrap_or(u64::MAX);
+        let j = usize::try_from(rand_u64() % bound).unwrap_or(0);
         items.swap(i, j);
     }
 }

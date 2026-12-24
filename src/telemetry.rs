@@ -6,7 +6,7 @@ use clap::ValueEnum;
 use serde::Serialize;
 
 use crate::review::{ReviewState, ReviewStatus};
-use crate::session::Session;
+use crate::session::{CompletedSession, Session};
 use crate::tracks::theory::{PremiseKind, SliceStatus};
 use crate::util::{format_utc_iso8601, now_unix_secs};
 
@@ -113,8 +113,7 @@ struct CliErrorEvent<'a> {
 impl Telemetry {
     pub fn new(data_dir: &Path, cli_disable: bool) -> Self {
         let env_disabled = std::env::var("ELENCHUS_NO_TELEMETRY")
-            .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes"))
-            .unwrap_or(false);
+            .is_ok_and(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes"));
         Self {
             enabled: !(cli_disable || env_disabled),
             events_path: data_dir.join("telemetry").join("events.jsonl"),
@@ -137,7 +136,7 @@ impl Telemetry {
             ts: format_utc_iso8601(now_unix_secs()),
             session_id: &session.id,
             parent_id: session.parent_id.as_deref(),
-            track: session.data.kind().to_string(),
+            track: session.track.to_string(),
             cmd,
             from_phase,
             to_phase,
@@ -156,7 +155,7 @@ impl Telemetry {
         if !self.enabled {
             return;
         }
-        let theory = session.data.as_theory();
+        let theory = &session.theory;
         let slices_planned = theory.slices.len();
         let slices_completed = theory
             .slices
@@ -203,7 +202,7 @@ impl Telemetry {
             ts: format_utc_iso8601(now_unix_secs()),
             session_id: &session.id,
             parent_id: session.parent_id.as_deref(),
-            track: session.data.kind().to_string(),
+            track: session.track.to_string(),
             outcome,
             abort_reason,
             aborted_at_phase,
@@ -211,8 +210,7 @@ impl Telemetry {
             init_level: theory
                 .metrics
                 .init_level
-                .map(|l| l.to_string())
-                .unwrap_or_else(|| "unknown".to_string()),
+                .map_or_else(|| "unknown".to_string(), |l| l.to_string()),
             final_level: theory.cognitive_level.to_string(),
             slices_planned,
             slices_completed,
@@ -237,10 +235,9 @@ impl Telemetry {
     pub fn record_review_summary(
         &self,
         session: &Session,
-        source_session_id: &str,
+        completed: &CompletedSession,
         outcome: &str,
         before: &ReviewState,
-        after: &ReviewState,
         status_before: &ReviewStatus,
     ) {
         if !self.enabled {
@@ -250,12 +247,12 @@ impl Telemetry {
             event: "review_summary",
             ts: format_utc_iso8601(now_unix_secs()),
             session_id: &session.id,
-            source_session_id,
+            source_session_id: &completed.id,
             outcome,
             stability_before: before.stability_days,
-            stability_after: after.stability_days,
+            stability_after: completed.review.stability_days,
             difficulty_before: before.difficulty,
-            difficulty_after: after.difficulty,
+            difficulty_after: completed.review.difficulty,
             retrievability_at_review: status_before.retrievability,
             elapsed_days: status_before.elapsed_days,
             duration_sec: session.total_duration_sec(),

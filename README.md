@@ -12,7 +12,18 @@ Today's models are already strong enough that you no longer need to be a domain 
 
 Elenchus isn't built for that. It exists to preserve the autonomy of thinking for yourself, treating actually figuring things out and getting them into your own head as an experience worth keeping. Learning isn't something you do while sipping tea, eating biscuits, and staring at a few fancy diagrams AI drew for you. Acquiring knowledge costs something. Given that, the sole goal here is to use AI to learn and think more efficiently than grinding through material alone.
 
-## Install & Usage
+## What It Is & How to Use It
+
+Elenchus is a local CLI state machine paired with an agent skill, designed for focused ~30-minute learning sessions. The CLI tracks session state and feeds your agent only the rules for the current step, keeping each turn focused on one question at a time—pushing you to derive, verify, and fix your own reasoning gaps instead of handing out answers. It currently ships with the `theory` track for deduction-based topics (math, physics, CS, systems).
+
+Once installed, **you do not run CLI commands yourself**. Talk to your agent in plain language and it calls `elenchus` under the hood:
+
+- **Learn a topic**: `"Use Elenchus to walk me through deriving Shannon entropy"`
+- **Review what's due**: `"Check what's due for Elenchus review and quiz me"`
+
+When you finish—or ask to stop—the agent exits Elenchus mode and returns to normal conversation.
+
+## Install
 
 Using this assumes you already have an agent. Ask your agent to read this repository's README and install it for you, or run the command below directly:
 

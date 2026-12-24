@@ -382,6 +382,8 @@ impl TheoryState {
 
     fn validate_replan(
         &self,
+        complete_ids: &[u32],
+        prune_ids: &[u32],
         replan_slices: Option<Vec<String>>,
     ) -> Result<Option<Vec<String>>, ElenchusError> {
         let Some(new_titles) = replan_slices else {
@@ -395,14 +397,18 @@ impl TheoryState {
         if cleaned.is_empty() {
             return Err(ElenchusError::EmptySlices);
         }
-        let settled_count = self
+        let settled_after = self
             .slices
             .iter()
-            .filter(|s| s.status != SliceStatus::Pending)
+            .filter(|s| {
+                s.status != SliceStatus::Pending
+                    || complete_ids.contains(&s.id)
+                    || prune_ids.contains(&s.id)
+            })
             .count();
-        if settled_count + cleaned.len() > MAX_SLICES {
+        if settled_after + cleaned.len() > MAX_SLICES {
             return Err(ElenchusError::TooManySlices {
-                count: settled_count + cleaned.len(),
+                count: settled_after + cleaned.len(),
                 max: MAX_SLICES,
             });
         }
@@ -477,7 +483,7 @@ impl TheoryState {
             }
         }
 
-        let cleaned_replan = self.validate_replan(replan_slices)?;
+        let cleaned_replan = self.validate_replan(complete_ids, prune_ids, replan_slices)?;
         if verify_count.is_some() {
             self.validate_verify_readiness(complete_ids, prune_ids, cleaned_replan.is_some())?;
         }

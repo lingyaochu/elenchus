@@ -426,13 +426,38 @@ impl Session {
         seal: &[String],
     ) -> Result<(), ElenchusError> {
         self.reject_if_review("anchor")?;
-        if let Some(refined) = topic {
-            self.set_topic(refined)?;
-        }
+        let cleaned_topic = match topic {
+            Some(refined) => {
+                let cleaned = refined.trim().to_string();
+                if cleaned.is_empty() {
+                    return Err(ElenchusError::EmptyField { field: "topic" });
+                }
+                Some(cleaned)
+            }
+            None => None,
+        };
+        let mut cleaned_seals = Vec::with_capacity(seal.len());
         for item in seal {
-            self.add_sealed(item)?;
+            let cleaned = item.trim().to_string();
+            if cleaned.is_empty() {
+                return Err(ElenchusError::EmptyField { field: "item" });
+            }
+            cleaned_seals.push(cleaned);
         }
-        self.theory.anchor(level, slices.to_vec())
+
+        // Validate and commit theory state before mutating session metadata so errors remain atomic.
+        self.theory.anchor(level, slices.to_vec())?;
+
+        if let Some(refined) = cleaned_topic {
+            self.topic = refined;
+        }
+        for item in cleaned_seals {
+            if !self.sealed.iter().any(|b| b == &item) {
+                self.sealed.push(item);
+            }
+            self.sealed_count += 1;
+        }
+        Ok(())
     }
 
     pub fn advance(
@@ -476,8 +501,15 @@ impl Session {
 
     pub fn finish(&mut self, summary: &str) -> Result<CompletedSession, ElenchusError> {
         self.reject_if_review("finish")?;
+        if self.theory.phase != Phase::Consolidate {
+            return self
+                .theory
+                .finish()
+                .and_then(|()| self.into_completed(summary));
+        }
+        let record = self.into_completed(summary)?;
         self.theory.finish()?;
-        self.into_completed(summary)
+        Ok(record)
     }
 
     pub fn into_completed(&self, summary: &str) -> Result<CompletedSession, ElenchusError> {

@@ -20,7 +20,7 @@ If the user stalls because your scenario silently depended on an untaught lower-
 ## Cold Review
 - Drop straight into the scenario with NO warm-up recap of the takeaway, formulas, or derivation.
 - Never reuse or lightly re-skin any item listed in `Previously Tested Scenarios`.
-- If the user explicitly states they forgot or deadlocks in Dissonance, do not lecture—call `elenchus abort --reason forgotten` so DSR records a lapse.
+- If the user states they forgot, do not abort immediately—record `elenchus verify --result fail --reason "<forgotten mechanism>"` so Phase D guides a quick re-derivation first.
 
 ## Next CLI Action
 - Pass: `elenchus verify --result pass --scenario "<concise 1-line angle tested>"`. Add `--hard` if the user passed without a core error but hesitated or needed minor re-angling.

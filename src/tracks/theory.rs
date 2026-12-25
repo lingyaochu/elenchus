@@ -105,15 +105,6 @@ pub enum PremiseKind {
     Flawed,
 }
 
-impl fmt::Display for PremiseKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Sound => f.write_str("Sound (valid premise — verify/derive why it holds)"),
-            Self::Flawed => f.write_str("Flawed (hidden flaw/paradox — uncover where it breaks)"),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifyAttempt<'a> {
     Pass {
@@ -661,16 +652,15 @@ impl TheoryState {
                     .and_then(|i| self.verify.slots.get(i).map(|s| (i, s)))
             {
                 let attempt_note = if slot.attempts > 0 {
-                    format!(", prior fails: {}", slot.attempts)
+                    format!(" (prior fails: {})", slot.attempts)
                 } else {
                     String::new()
                 };
                 lines.push(format!(
-                    "Current Verify Slot ({}/{}{}): {}",
+                    "Current Verify Slot: {}/{}{}",
                     idx + 1,
                     self.verify.target,
-                    attempt_note,
-                    slot.kind
+                    attempt_note
                 ));
             }
         }

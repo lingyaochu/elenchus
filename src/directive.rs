@@ -137,12 +137,19 @@ pub fn render(prompts: &PromptLoader, key: PromptKey, ctx: DirectiveContext<'_>)
     } else {
         &[key, PromptKey::CommonPrinciples, PromptKey::CommonRedlines]
     };
-    prompts.render(keys, |prompt, heading| {
+    let mut out = prompts.render(keys, |prompt, heading| {
         CONDITIONAL_SECTIONS
             .iter()
             .filter(|s| s.prompt == prompt && s.heading == heading)
             .all(|s| (s.applies)(&ctx))
-    })
+    });
+    if ctx.closing.is_none()
+        && let Some(target) = &ctx.session.review_of
+    {
+        out.push_str("\n\n---\n\n# Cold Review Reference Schema (Tutor-Only — NEVER reveal)\n");
+        out.push_str(&target.summary);
+    }
+    out
 }
 
 #[cfg(test)]

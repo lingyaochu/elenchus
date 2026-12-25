@@ -642,7 +642,6 @@ impl Session {
                 "Mode: Cold Review (source session: {})",
                 target.session_id
             ));
-            lines.push(format!("Core Takeaway: {}", target.summary));
             if !target.tested_scenarios.is_empty() {
                 lines.push(
                     "Previously Tested Scenarios (DO NOT reuse; craft a genuinely new transfer angle):"
@@ -781,8 +780,15 @@ mod tests {
         .unwrap();
         let record = s.finish("Entropy bounds code length.").unwrap();
 
-        let review = directive(&Session::new_review(&record).unwrap());
+        let review_session = Session::new_review(&record).unwrap();
+        let progress = review_session.format_progress();
+        assert!(!progress.contains("Entropy bounds code length."));
+        assert!(!progress.contains("Sound"));
+        assert!(!progress.contains("Flawed"));
+
+        let review = directive(&review_session);
         assert!(review.contains("## Cold Review\n"));
+        assert!(review.contains("Entropy bounds code length."));
         assert!(review.contains("elenchus pause"));
         assert!(review.contains("elenchus abort"));
         assert!(!review.contains("elenchus seal --item"));

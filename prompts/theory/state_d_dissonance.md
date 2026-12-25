@@ -18,7 +18,7 @@ Split into one tiny sub-step with a partial isolating clue.
 Stop forcing blind guesses. Evaluate whether a missing prerequisite or sealed boundary is the real blocker. If so, offer `seal` + `resolve`, `subsession`, or `pause`.
 
 ## Cold Review Deadlock
-Stop forcing blind guesses. If the user cannot recover the mechanism, call `elenchus abort --reason forgotten`.
+Stop forcing blind guesses. If the user still cannot recover the mechanism, call `elenchus abort --reason forgotten` and concisely restate the core mechanism they missed after exiting so they do not leave with a blank memory trace.
 
 ## Conceptual Change Check
 Before resolving a genuine reasoning error, ensure the user briefly states *why* their old intuition failed here.

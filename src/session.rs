@@ -783,6 +783,8 @@ mod tests {
 
         let review = directive(&Session::new_review(&record).unwrap());
         assert!(review.contains("## Cold Review\n"));
+        assert!(review.contains("elenchus pause"));
+        assert!(review.contains("elenchus abort"));
         assert!(!review.contains("elenchus seal --item"));
         assert!(!review.contains("**Prerequisite Gaps**"));
         let slots = ["## Sound Scenario", "## Flawed Scenario"];
@@ -807,6 +809,8 @@ mod tests {
         assert!(!exit.contains("# Core Cognitive Principles"));
         assert!(!exit.contains("## Resume Parent"));
         assert!(!exit.contains("elenchus seal --item"));
+        assert!(!exit.contains("elenchus pause"));
+        assert!(!exit.contains("elenchus abort"));
         assert!(!exit.contains("## Sealed Modules"));
 
         let nested = s.render_closing(

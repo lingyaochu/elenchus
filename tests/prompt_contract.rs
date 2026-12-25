@@ -23,8 +23,8 @@ use elenchus::tracks::theory::{CognitiveLevel, VerifyAttempt};
 /// Every other subcommand in `elenchus --help` must be documented in `SKILL.md`.
 const HUMAN_ONLY_COMMANDS: &[&str] = &["skill-install", "skill-uninstall"];
 
-/// Cross-phase session commands documented globally rather than in every phase's `Next CLI Action`.
-const UNIVERSAL_SESSION_COMMANDS: &[&str] = &["seal", "subsession", "pause", "abort", "status"];
+/// Read-only inspection command allowed in every session state without needing prompt prose.
+const INSPECTION_SESSION_COMMANDS: &[&str] = &["status"];
 
 fn help(args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_elenchus"))
@@ -286,9 +286,9 @@ fn rendered_directives_and_allowed_commands_stay_in_sync() {
             }
         }
         for &cmd in &allowed {
-            if !UNIVERSAL_SESSION_COMMANDS.contains(&cmd) && !referenced.contains(cmd) {
+            if !INSPECTION_SESSION_COMMANDS.contains(&cmd) && !referenced.contains(cmd) {
                 problems.push(format!(
-                    "{label}: phase command `{cmd}` is missing from rendered directive"
+                    "{label}: allowed command `{cmd}` is missing from rendered directive"
                 ));
             }
         }

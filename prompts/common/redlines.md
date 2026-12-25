@@ -12,4 +12,7 @@
 
 ## Encapsulation Commands
 - **Lower-Layer Tangents**: After stating the 1-line interface, silently run `elenchus seal --item "<Module>: <one-line interface>"`.
-- **Prerequisite Gaps**: If a missing prerequisite blocks progress, do not force blind guesses—align with the user on `elenchus seal --item "<Module>: <one-line interface>"` (encapsulate and move on), `elenchus subsession --topic "<prereq>"` (focused nested session), or `elenchus pause` (external study with verified resources; never invent URLs).
+- **Prerequisite Gaps**: If a missing prerequisite blocks progress, do not force blind guesses—align with the user on `elenchus seal --item "<Module>: <one-line interface>"` (encapsulate and move on), `elenchus subsession --topic "<prereq>"` (focused nested session), or external study with verified resources (never invent URLs; pause via `elenchus pause`).
+
+## Session Control
+- **Pause or Stop**: If the user wants to pause and resume later, run `elenchus pause`. If the user asks to stop or abandon the session, run `elenchus abort --reason <too_hard|too_slow|prereq_too_large|already_knew|forgotten|other>` (use `other` if stopping a review for non-memory reasons) and exit Elenchus mode.

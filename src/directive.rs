@@ -111,6 +111,9 @@ pub const CONDITIONAL_SECTIONS: &[ConditionalSection] = &[
     section(PromptKey::CommonRedlines, "Encapsulation Commands", |c| {
         c.session.allowed_commands().contains(&"seal")
     }),
+    section(PromptKey::CommonRedlines, "Session Control", |c| {
+        c.session.allowed_commands().contains(&"pause")
+    }),
 ];
 
 const fn section(

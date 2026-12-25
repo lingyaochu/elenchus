@@ -337,7 +337,7 @@ fn assert_session_invariants(
     let decoded: Session = serde_json::from_str(&encoded).unwrap();
     assert_eq!(&decoded, after, "JSON round-trip drift");
     assert!(!after.format_progress().is_empty());
-    assert!(!after.render_turn(prompts, false).is_empty());
+    assert!(!after.render_turn(prompts).is_empty());
 }
 
 fn make_completed_session() -> CompletedSession {

@@ -63,7 +63,7 @@ pub fn review(ctx: &AppContext<'_>, action: ReviewAction<'_>) -> Result<(), Elen
             elapsed_sec: 0,
         },
     );
-    ctx.print_turn(&session, true);
+    ctx.print_turn(&session);
     Ok(())
 }
 

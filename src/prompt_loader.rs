@@ -76,21 +76,10 @@ impl PromptLoader {
         key.embedded().to_string()
     }
 
-    /// Renders the directive for `key`: the phase body, optional principles, and red lines.
-    /// Each `## ` section is kept only if `keep(prompt, heading)` holds.
-    pub fn render(
-        &self,
-        key: PromptKey,
-        include_principles: bool,
-        keep: impl Fn(PromptKey, &str) -> bool,
-    ) -> String {
-        let mut keys = vec![key];
-        if include_principles {
-            keys.push(PromptKey::CommonPrinciples);
-        }
-        keys.push(PromptKey::CommonRedlines);
-        keys.into_iter()
-            .map(|k| keep_sections(&self.load(k), |heading| keep(k, heading)))
+    /// Renders `keys` in order, keeping each `## ` section only if `keep(prompt, heading)` holds.
+    pub fn render(&self, keys: &[PromptKey], keep: impl Fn(PromptKey, &str) -> bool) -> String {
+        keys.iter()
+            .map(|&k| keep_sections(&self.load(k), |heading| keep(k, heading)))
             .collect::<Vec<_>>()
             .join("\n\n---\n\n")
     }

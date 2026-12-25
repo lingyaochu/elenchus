@@ -13,7 +13,7 @@ pub fn anchor(
 ) -> Result<(), ElenchusError> {
     let (mut session, from_phase) = ctx.load_active(false)?;
     session.anchor(level, topic, slices, seal)?;
-    ctx.commit_turn(&mut session, "anchor", from_phase, false)
+    ctx.commit_turn(&mut session, "anchor", from_phase)
 }
 
 pub fn advance(
@@ -25,7 +25,7 @@ pub fn advance(
 ) -> Result<(), ElenchusError> {
     let (mut session, from_phase) = ctx.load_active(false)?;
     session.advance(complete, prune, replan, verify_count)?;
-    ctx.commit_turn(&mut session, "advance", from_phase, false)
+    ctx.commit_turn(&mut session, "advance", from_phase)
 }
 
 pub fn verify(ctx: &mut AppContext<'_>, attempt: VerifyAttempt<'_>) -> Result<(), ElenchusError> {
@@ -35,20 +35,20 @@ pub fn verify(ctx: &mut AppContext<'_>, attempt: VerifyAttempt<'_>) -> Result<()
     if all_passed && let Some(target) = session.review_of.clone() {
         settle_review_pass(ctx, &mut session, &target, from_phase)
     } else {
-        ctx.commit_turn(&mut session, "verify", from_phase, false)
+        ctx.commit_turn(&mut session, "verify", from_phase)
     }
 }
 
 pub fn dissonance(ctx: &mut AppContext<'_>, reason: &str) -> Result<(), ElenchusError> {
     let (mut session, from_phase) = ctx.load_active(false)?;
     session.enter_dissonance(reason)?;
-    ctx.commit_turn(&mut session, "dissonance", from_phase, false)
+    ctx.commit_turn(&mut session, "dissonance", from_phase)
 }
 
 pub fn fail(ctx: &mut AppContext<'_>) -> Result<(), ElenchusError> {
     let (mut session, from_phase) = ctx.load_active(false)?;
     session.record_dissonance_fail()?;
-    ctx.commit_turn(&mut session, "fail", from_phase, false)
+    ctx.commit_turn(&mut session, "fail", from_phase)
 }
 
 pub fn resolve(
@@ -57,5 +57,5 @@ pub fn resolve(
 ) -> Result<(), ElenchusError> {
     let (mut session, from_phase) = ctx.load_active(false)?;
     session.resolve_dissonance(level)?;
-    ctx.commit_turn(&mut session, "resolve", from_phase, false)
+    ctx.commit_turn(&mut session, "resolve", from_phase)
 }

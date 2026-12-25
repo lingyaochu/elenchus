@@ -20,7 +20,7 @@ pub fn start(ctx: &AppContext<'_>, topic: &str, track: TrackKind) -> Result<(), 
             elapsed_sec: 0,
         },
     );
-    ctx.print_turn(&session, true);
+    ctx.print_turn(&session);
     Ok(())
 }
 
@@ -59,14 +59,14 @@ pub fn subsession(
             elapsed_sec: 0,
         },
     );
-    ctx.print_turn(&child, true);
+    ctx.print_turn(&child);
     Ok(())
 }
 
 pub fn seal(ctx: &mut AppContext<'_>, item: &str) -> Result<(), ElenchusError> {
     let (mut session, phase) = ctx.load_active(false)?;
     session.add_sealed(item)?;
-    ctx.commit_turn(&mut session, "seal", phase, false)
+    ctx.commit_turn(&mut session, "seal", phase)
 }
 
 pub fn unpack(
@@ -105,7 +105,7 @@ pub fn unpack(
             elapsed_sec: 0,
         },
     );
-    ctx.print_turn(&session, true);
+    ctx.print_turn(&session);
     Ok(())
 }
 
@@ -137,7 +137,7 @@ pub fn pause(ctx: &mut AppContext<'_>) -> Result<(), ElenchusError> {
 pub fn resume(ctx: &mut AppContext<'_>) -> Result<(), ElenchusError> {
     let (mut session, phase) = ctx.load_paused()?;
     session.status = SessionStatus::Active;
-    ctx.commit_turn(&mut session, "resume", phase, true)
+    ctx.commit_turn(&mut session, "resume", phase)
 }
 
 pub fn finish(ctx: &mut AppContext<'_>, summary: &str) -> Result<(), ElenchusError> {

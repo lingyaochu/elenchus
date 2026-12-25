@@ -268,7 +268,7 @@ fn rendered_directives_and_allowed_commands_stay_in_sync() {
             }
         }
 
-        let turn = session.render_turn(&loader, true);
+        let turn = session.render_turn(&loader);
         let (_, directive) = turn
             .split_once("=== DIRECTIVE ===")
             .expect("render_turn must include DIRECTIVE section");

@@ -126,14 +126,15 @@ const fn section(
 }
 
 /// Renders the directive for `key`, keeping a section unless a matching conditional section
-/// rejects it.
-pub fn render(
-    prompts: &PromptLoader,
-    key: PromptKey,
-    include_principles: bool,
-    ctx: DirectiveContext<'_>,
-) -> String {
-    prompts.render(key, include_principles, |prompt, heading| {
+/// rejects it. Active turns always include `CommonPrinciples` and `CommonRedlines`; closing
+/// directives include only `CommonRedlines`.
+pub fn render(prompts: &PromptLoader, key: PromptKey, ctx: DirectiveContext<'_>) -> String {
+    let keys: &[PromptKey] = if ctx.closing.is_some() {
+        &[key, PromptKey::CommonRedlines]
+    } else {
+        &[key, PromptKey::CommonPrinciples, PromptKey::CommonRedlines]
+    };
+    prompts.render(keys, |prompt, heading| {
         CONDITIONAL_SECTIONS
             .iter()
             .filter(|s| s.prompt == prompt && s.heading == heading)

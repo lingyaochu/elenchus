@@ -670,11 +670,10 @@ impl Session {
         lines.join("\n")
     }
 
-    pub fn render_turn(&self, prompts: &PromptLoader, include_principles: bool) -> String {
+    pub fn render_turn(&self, prompts: &PromptLoader) -> String {
         let directive = directive::render(
             prompts,
             self.theory.directive_prompt_key(),
-            include_principles,
             DirectiveContext {
                 session: self,
                 closing: None,
@@ -691,7 +690,6 @@ impl Session {
         directive::render(
             prompts,
             PromptKey::TheoryFinished,
-            false,
             DirectiveContext {
                 session: self,
                 closing: Some(closing),
@@ -718,7 +716,7 @@ mod tests {
     use super::*;
 
     fn directive(session: &Session) -> String {
-        let turn = session.render_turn(&PromptLoader::new(None), true);
+        let turn = session.render_turn(&PromptLoader::new(None));
         let (_, directive) = turn.split_once("=== DIRECTIVE ===").unwrap();
         directive.to_string()
     }
@@ -733,10 +731,12 @@ mod tests {
     #[test]
     fn directive_carries_only_the_scaffold_for_the_level() {
         let low = directive(&anchored(CognitiveLevel::Low));
+        assert!(low.contains("# Core Cognitive Principles"));
         assert!(low.contains("Faded Worked Example"));
         assert!(!low.contains("Pure Active Generation"));
 
         let high = directive(&anchored(CognitiveLevel::High));
+        assert!(high.contains("# Core Cognitive Principles"));
         assert!(high.contains("Pure Active Generation"));
         assert!(!high.contains("Faded Worked Example"));
     }
@@ -804,6 +804,7 @@ mod tests {
         let exit = s.render_closing(&prompts, Closing::default());
         assert!(exit.contains("## Learning Summary"));
         assert!(exit.contains("## Exit"));
+        assert!(!exit.contains("# Core Cognitive Principles"));
         assert!(!exit.contains("## Resume Parent"));
         assert!(!exit.contains("elenchus seal --item"));
         assert!(!exit.contains("## Sealed Modules"));

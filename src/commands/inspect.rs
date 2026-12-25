@@ -8,7 +8,7 @@ use crate::commands::AppContext;
 pub fn status(ctx: &mut AppContext<'_>) -> Result<(), ElenchusError> {
     let allow_paused = ctx.explicit_id.is_some();
     let (session, _) = ctx.load_active(allow_paused)?;
-    ctx.print_turn(&session, true);
+    ctx.print_turn(&session);
     Ok(())
 }
 

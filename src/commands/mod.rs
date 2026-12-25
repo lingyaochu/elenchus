@@ -50,7 +50,6 @@ impl AppContext<'_> {
         session: &mut Session,
         command: &str,
         from_phase: &str,
-        include_principles: bool,
     ) -> Result<(), ElenchusError> {
         let elapsed = session.touch();
         self.store.save(session)?;
@@ -63,12 +62,12 @@ impl AppContext<'_> {
                 elapsed_sec: elapsed,
             },
         );
-        self.print_turn(session, include_principles);
+        self.print_turn(session);
         Ok(())
     }
 
-    pub fn print_turn(&self, session: &Session, include_principles: bool) {
-        println!("{}", session.render_turn(self.prompts, include_principles));
+    pub fn print_turn(&self, session: &Session) {
+        println!("{}", session.render_turn(self.prompts));
     }
 
     /// The parent that resumes when `session` closes, if it still exists.
@@ -95,7 +94,7 @@ impl AppContext<'_> {
         );
         println!();
         println!("=== PARENT SESSION RESUMED ===");
-        self.print_turn(&parent, true);
+        self.print_turn(&parent);
         Ok(())
     }
 }

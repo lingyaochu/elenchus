@@ -5,9 +5,11 @@ pub mod review;
 
 use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::PromptLoader;
+use elenchus::review::format_days;
 use elenchus::session::{Session, SessionStatus};
 use elenchus::store::SessionStore;
 use elenchus::telemetry::{Telemetry, Transition};
+use elenchus::util::now_unix_secs;
 
 pub struct ErrorContext {
     pub session_id: Option<String>,
@@ -68,6 +70,32 @@ impl AppContext<'_> {
 
     pub fn print_turn(&self, session: &Session) {
         println!("{}", session.render_turn(self.prompts));
+    }
+
+    /// Print the top optional due review item (excluding `exclude_id`), returning `true` if one was listed.
+    pub fn print_optional_due_review(&self, exclude_id: &str) -> Result<bool, ElenchusError> {
+        let Some((due_item, due_status)) = self
+            .store
+            .due_reviews(now_unix_secs())?
+            .into_iter()
+            .find(|(c, _)| c.id != exclude_id)
+        else {
+            return Ok(false);
+        };
+        println!();
+        println!("=== DUE REVIEW (OPTIONAL) ===");
+        println!(
+            "  {} topic=\"{}\" (R={:.0}%, overdue {})",
+            due_item.id,
+            due_item.topic,
+            due_status.retrievability * 100.0,
+            format_days(-due_status.due_in_days)
+        );
+        println!(
+            "  Optional 1-question cold review: `elenchus review --id {}`",
+            due_item.id
+        );
+        Ok(true)
     }
 
     /// Record telemetry and print a concise notice for any prior active sessions auto-paused on switch.

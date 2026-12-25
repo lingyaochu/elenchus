@@ -125,7 +125,13 @@ pub fn settle_review_pass(
         format_days(completed.review.due_interval_days())
     );
     let parent = ctx.parent_to_resume(session);
+    let due_listed = if parent.is_none() {
+        ctx.print_optional_due_review(&completed.id)?
+    } else {
+        false
+    };
     let closing = Closing {
+        due_listed,
         parent_resumes: parent.is_some(),
         ..Closing::default()
     };

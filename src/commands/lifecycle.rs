@@ -1,10 +1,8 @@
 use elenchus::directive::Closing;
 use elenchus::error::ElenchusError;
-use elenchus::review::format_days;
 use elenchus::session::{ParentContext, SessionStatus, extract_module_topic};
 use elenchus::telemetry::{AbortReason, Transition};
 use elenchus::tracks::TrackKind;
-use elenchus::util::now_unix_secs;
 
 use crate::commands::AppContext;
 use crate::commands::review::settle_review_abort;
@@ -187,32 +185,14 @@ pub fn finish(ctx: &mut AppContext<'_>, summary: &str) -> Result<(), ElenchusErr
             record.id
         );
     }
-    let due = if parent.is_none() {
-        ctx.store
-            .due_reviews(now_unix_secs())?
-            .into_iter()
-            .find(|(c, _)| c.id != record.id)
+    let due_listed = if parent.is_none() {
+        ctx.print_optional_due_review(&record.id)?
     } else {
-        None
+        false
     };
-    if let Some((due_item, due_status)) = &due {
-        println!();
-        println!("=== DUE REVIEW (OPTIONAL) ===");
-        println!(
-            "  {} topic=\"{}\" (R={:.0}%, overdue {})",
-            due_item.id,
-            due_item.topic,
-            due_status.retrievability * 100.0,
-            format_days(-due_status.due_in_days)
-        );
-        println!(
-            "  Optional 1-question cold review: `elenchus review --id {}`",
-            due_item.id
-        );
-    }
     let closing = Closing {
         sealed_listed: show_sealed,
-        due_listed: due.is_some(),
+        due_listed,
         parent_resumes: parent.is_some(),
     };
     println!();

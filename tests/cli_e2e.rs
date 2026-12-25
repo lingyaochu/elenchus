@@ -1012,6 +1012,9 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
     assert!(ok, "review verify pass failed: {err}");
     assert!(out.contains("REVIEW COMPLETE"));
     assert!(out.contains("outcome: clean"));
+    assert!(out.contains("DUE REVIEW (OPTIONAL)"));
+    assert!(out.contains(&id_b));
+    assert!(out.contains("## Due Review"));
     assert!(
         !dir.join("sessions")
             .join(format!("{rev_sid}.json"))
@@ -1059,6 +1062,8 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
     assert!(ok, "review pass after lapse failed: {err}");
     assert!(out.contains("REVIEW COMPLETE"));
     assert!(out.contains("outcome: lapse"));
+    assert!(!out.contains("DUE REVIEW (OPTIONAL)"));
+    assert!(!out.contains("## Due Review"));
 
     let (ok, show_b, err) = run_cli(&dir, &["show", &id_b]);
     assert!(ok, "show id_b failed: {err}");

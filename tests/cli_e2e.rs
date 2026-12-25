@@ -1124,14 +1124,64 @@ fn skill_install_and_uninstall_harness_routing_and_dedup() {
     let home = temp_data_dir("skill_install");
     let expected_skill = fs::read_to_string("skills/elenchus/SKILL.md").unwrap();
 
-    // 1. Strict requirement: omitting both --harness and --dir must fail
-    let (ok, _, err) = run_cli_with_home(&home, &["skill-install"]);
-    assert!(!ok, "skill-install without target should fail");
-    assert!(err.contains("--harness") && err.contains("--dir"));
-
+    // 1. Uninstall still requires an explicit target; zero-arg `skill-install` on a fresh home
+    //    installs to `~/.agents/skills/elenchus` (and also `~/.claude/skills/elenchus` if `~/.claude` exists).
     let (ok, _, err) = run_cli_with_home(&home, &["skill-uninstall"]);
     assert!(!ok, "skill-uninstall without target should fail");
     assert!(err.contains("--harness") && err.contains("--dir"));
+
+    let fresh_home = temp_data_dir("skill_fresh_home");
+    let (ok, out, err) = run_cli_with_home(&fresh_home, &["skill-install"]);
+    assert!(ok, "zero-arg skill-install on fresh home failed: {err}");
+    assert!(out.contains("Installed:") && out.contains("(agents)"));
+    assert!(
+        fresh_home
+            .join(".agents")
+            .join("skills")
+            .join("elenchus")
+            .join("SKILL.md")
+            .exists()
+    );
+    assert!(!fresh_home.join(".claude").exists());
+
+    let fresh_claude_home = temp_data_dir("skill_fresh_claude_home");
+    fs::create_dir_all(fresh_claude_home.join(".claude")).unwrap();
+    let (ok, out, err) = run_cli_with_home(&fresh_claude_home, &["skill-install"]);
+    assert!(
+        ok,
+        "zero-arg skill-install with existing ~/.claude failed: {err}"
+    );
+    assert!(out.contains("Installed:") && out.contains("(agents)"));
+    assert!(out.contains("Installed:") && out.contains("(claude)"));
+    assert!(
+        fresh_claude_home
+            .join(".claude")
+            .join("skills")
+            .join("elenchus")
+            .join("SKILL.md")
+            .exists()
+    );
+    let claude_only_home = temp_data_dir("skill_claude_only_home");
+    let (ok, _, err) =
+        run_cli_with_home(&claude_only_home, &["skill-install", "--harness", "claude"]);
+    assert!(ok, "claude-only install failed: {err}");
+    let claude_only_file = claude_only_home
+        .join(".claude")
+        .join("skills")
+        .join("elenchus")
+        .join("SKILL.md");
+    fs::write(&claude_only_file, "stale claude").unwrap();
+    let (ok, out, err) = run_cli_with_home(&claude_only_home, &["skill-install"]);
+    assert!(ok, "claude-only bare refresh failed: {err}");
+    assert!(out.contains("Updated:") && out.contains("(claude)"));
+    assert!(
+        !claude_only_home.join(".agents").exists(),
+        "refresh must not create unrequested ~/.agents when ~/.claude is already installed"
+    );
+
+    let _ = fs::remove_dir_all(&fresh_home);
+    let _ = fs::remove_dir_all(&fresh_claude_home);
+    let _ = fs::remove_dir_all(&claude_only_home);
 
     // 2. All .agents-capable harnesses install ONLY to ~/.agents/skills/elenchus (deduplicated)
     let (ok, out, err) = run_cli_with_home(
@@ -1191,14 +1241,56 @@ fn skill_install_and_uninstall_harness_routing_and_dedup() {
         .join("SKILL.md");
     fs::create_dir_all(legacy_agy.parent().unwrap()).unwrap();
     fs::write(&legacy_agy, "stale").unwrap();
-    let (ok, _, err) = run_cli_with_home(&home, &["skill-install", "--harness", "antigravity"]);
+    let (ok, out, err) = run_cli_with_home(&home, &["skill-install", "--harness", "antigravity"]);
     assert!(ok, "antigravity reinstall failed: {err}");
+    assert!(out.contains("Up to date:"));
     assert!(
         err.contains("Warning:") && err.contains("may shadow"),
         "expected shadow warning, got: {err}"
     );
 
-    // 6. Uninstall removes SKILL.md and empty dir, but preserves unrelated files
+    // 6. Bare `skill-install` refreshes only existing home installations in place
+    fs::write(&agents_skill, "outdated v0.1.0 agents skill").unwrap();
+    fs::write(&claude_skill, "outdated v0.1.0 claude skill").unwrap();
+
+    let (ok, out, err) = run_cli_with_home(&home, &["skill-install"]);
+    assert!(ok, "bare skill-install refresh failed: {err}");
+    assert!(out.contains("Updated:") && out.contains("(agents)"));
+    assert!(out.contains("Updated:") && out.contains("(claude)"));
+    assert!(
+        err.contains("Warning:") && err.contains("may shadow"),
+        "expected shadow warning during bare refresh, got: {err}"
+    );
+    assert_eq!(fs::read_to_string(&agents_skill).unwrap(), expected_skill);
+    assert_eq!(fs::read_to_string(&claude_skill).unwrap(), expected_skill);
+
+    let (ok, out, err) = run_cli_with_home(&home, &["skill-install"]);
+    assert!(ok, "idempotent bare refresh failed: {err}");
+    assert!(out.contains("Up to date:") && out.contains("(agents)"));
+    assert!(out.contains("Up to date:") && out.contains("(claude)"));
+
+    // 7. Installing one harness also heals any stale sibling harness copy under $HOME,
+    //    whereas `--dir` alone stays isolated from $HOME.
+    fs::write(&agents_skill, "stale sibling").unwrap();
+    let (ok, out, err) = run_cli_with_home(
+        &home,
+        &["skill-install", "--dir", custom_root.to_str().unwrap()],
+    );
+    assert!(ok, "--dir install failed: {err}");
+    assert!(out.contains("Up to date:") && out.contains("(--dir)"));
+    assert_eq!(
+        fs::read_to_string(&agents_skill).unwrap(),
+        "stale sibling",
+        "--dir alone must not mutate $HOME"
+    );
+
+    let (ok, out, err) = run_cli_with_home(&home, &["skill-install", "--harness", "claude"]);
+    assert!(ok, "claude install with stale sibling failed: {err}");
+    assert!(out.contains("Up to date:") && out.contains("(claude)"));
+    assert!(out.contains("Updated:") && out.contains("(agents)"));
+    assert_eq!(fs::read_to_string(&agents_skill).unwrap(), expected_skill);
+
+    // 8. Uninstall removes SKILL.md and empty dir, but preserves unrelated files
     let extra_file = custom_root.join("elenchus").join("notes.txt");
     fs::write(&extra_file, "keep me").unwrap();
 
@@ -1224,7 +1316,7 @@ fn skill_install_and_uninstall_harness_routing_and_dedup() {
         "uninstall must not delete unrelated files"
     );
 
-    // 7. Re-running uninstall is idempotent
+    // 9. Re-running uninstall is idempotent
     let (ok, out, err) = run_cli_with_home(&home, &["skill-uninstall", "--harness", "claude"]);
     assert!(ok, "idempotent uninstall failed: {err}");
     assert!(out.contains("Not installed:"));

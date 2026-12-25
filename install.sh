@@ -7,7 +7,7 @@ INSTALL_DIR="${ELENCHUS_INSTALL_DIR:-${HOME}/.local/bin}"
 
 usage() {
   cat <<'EOF'
-Install prebuilt elenchus CLI (and optionally install its agent skill).
+Install prebuilt elenchus CLI and its agent skill (or refresh existing skill installations).
 
 Usage:
   curl -fsSL https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.sh | sh
@@ -158,12 +158,7 @@ mv -f "${TMP_BIN}" "${INSTALL_DIR}/elenchus"
 
 echo "Installed: ${INSTALL_DIR}/elenchus"
 
-if [ "$#" -gt 0 ]; then
-  "${INSTALL_DIR}/elenchus" skill-install "$@"
-else
-  echo "Next: install the agent skill with:"
-  echo "  elenchus skill-install --harness <agents|antigravity|claude|codex|deepseek-harness|pi>"
-fi
+"${INSTALL_DIR}/elenchus" skill-install "$@"
 
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*)

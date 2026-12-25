@@ -30,16 +30,16 @@ Elenchus 是一个本地 CLI 状态机加上一套 Agent Skill，专注于约 30
 **Linux / macOS：**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.sh | sh -s -- --harness <harness>
+curl -fsSL https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.sh | sh
 ```
 
 **Windows (PowerShell)：**
 
 ```powershell
-$env:ELENCHUS_HARNESS="<harness>"; irm https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.ps1 | iex
 ```
 
-支持的 `<harness>`：`agents`、`antigravity`、`claude`、`codex`、`deepseek-harness`（`dsh`）、`pi`（可用逗号指定多个）。
+默认装入 `~/.agents/skills`（覆盖 Antigravity、Codex、DeepSeek Harness、Pi 等；若本机存在 `~/.claude` 会同步装入 Claude Code）。后续升级直接重跑同一条命令即可自动刷新已安装的 skill；也可显式指定目标：`elenchus skill-install --harness <agents|antigravity|claude|codex|deepseek-harness|pi>`。
 
 如果只用普通网页对话，也可以直接复制 [standalone-webchat-prompts/prompt.zh.md](standalone-webchat-prompts/prompt.zh.md) 或 [standalone-webchat-prompts/prompt.en.md](standalone-webchat-prompts/prompt.en.md) 作为系统提示词。
 

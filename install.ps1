@@ -117,14 +117,9 @@ try {
         $SkillArgs += $d
     }
 
-    if ($SkillArgs.Count -gt 0) {
-        & $BinPath skill-install @SkillArgs
-        if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-        }
-    } else {
-        Write-Host 'Next: install the agent skill with:'
-        Write-Host '  elenchus skill-install --harness <agents|antigravity|claude|codex|deepseek-harness|pi>'
+    & $BinPath skill-install @SkillArgs
+    if ($LASTEXITCODE -ne 0) {
+        exit $LASTEXITCODE
     }
 } finally {
     Remove-Item -Recurse -Force -Path $TmpDir -ErrorAction SilentlyContinue

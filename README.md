@@ -30,16 +30,16 @@ Using this assumes you already have an agent. Ask your agent to read this reposi
 **Linux / macOS:**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.sh | sh -s -- --harness <harness>
+curl -fsSL https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.sh | sh
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-$env:ELENCHUS_HARNESS="<harness>"; irm https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/lingyaochu/elenchus/main/install.ps1 | iex
 ```
 
-Supported `<harness>` values: `agents`, `antigravity`, `claude`, `codex`, `deepseek-harness` (`dsh`), `pi` (comma-separated for multiple).
+By default, this installs into `~/.agents/skills` (covering Antigravity, Codex, DeepSeek Harness, Pi, etc.) and also into `~/.claude/skills` if `~/.claude` exists. Re-run the same command anytime to upgrade and refresh installed skills, or target a specific harness explicitly with `elenchus skill-install --harness <agents|antigravity|claude|codex|deepseek-harness|pi>`.
 
 If you only use a regular web chat, you can also copy [standalone-webchat-prompts/prompt.en.md](standalone-webchat-prompts/prompt.en.md) or [standalone-webchat-prompts/prompt.zh.md](standalone-webchat-prompts/prompt.zh.md) directly as a system prompt.
 

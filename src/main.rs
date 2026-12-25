@@ -3,15 +3,12 @@ mod commands;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 
-use commands::{
-    AppContext, ErrorContext, flow, inspect, lifecycle, review, review::ReviewAction,
-    skill as skill_cmd,
-};
+use commands::{AppContext, ErrorContext, flow, inspect, lifecycle, review, review::ReviewAction};
 use elenchus::error::ElenchusError;
 use elenchus::prompt_loader::PromptLoader;
-use elenchus::skill::Harness;
+use elenchus::skill::{self, SkillError};
 use elenchus::store::{SessionStore, resolve_data_dir};
 use elenchus::telemetry::{AbortReason, Telemetry};
 use elenchus::tracks::TrackKind;
@@ -48,17 +45,6 @@ struct Cli {
 pub enum VerifyResult {
     Pass,
     Fail,
-}
-
-#[derive(Debug, Args)]
-#[group(id = "skill_target", required = true, multiple = true)]
-struct SkillTargetArgs {
-    /// Target agent harness(es); repeatable or comma-separated (required unless --dir is passed)
-    #[arg(long, value_enum, value_delimiter = ',', num_args = 1.., group = "skill_target")]
-    harness: Vec<Harness>,
-    /// Custom skills root directory (installs/removes `<dir>/elenchus/SKILL.md`)
-    #[arg(long, num_args = 1.., group = "skill_target")]
-    dir: Vec<PathBuf>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -195,10 +181,10 @@ enum Command {
         #[arg(long, value_enum)]
         reason: Option<AbortReason>,
     },
-    /// Install the embedded Elenchus skill into the specified agent harness(es) or skills directory
-    SkillInstall(SkillTargetArgs),
+    /// Install or refresh the embedded Elenchus skill
+    SkillInstall(skill::InstallArgs),
     /// Uninstall the Elenchus skill from the specified agent harness(es) or skills directory
-    SkillUninstall(SkillTargetArgs),
+    SkillUninstall(skill::UninstallArgs),
 }
 
 impl Command {
@@ -295,11 +281,11 @@ fn dispatch(cmd: &Command, ctx: &mut AppContext<'_>) -> Result<(), ElenchusError
     }
 }
 
-fn run_skill_result(res: Result<(), ElenchusError>) -> ExitCode {
+fn run_skill_result(res: Result<(), SkillError>) -> ExitCode {
     match res {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("Error [{}]: {err}", err.code());
+            eprintln!("Error: {err}");
             ExitCode::FAILURE
         }
     }
@@ -309,10 +295,10 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
 
     if let Command::SkillInstall(args) = &cli.command {
-        return run_skill_result(skill_cmd::install(&args.harness, &args.dir));
+        return run_skill_result(skill::install(args));
     }
     if let Command::SkillUninstall(args) = &cli.command {
-        return run_skill_result(skill_cmd::uninstall(&args.harness, &args.dir));
+        return run_skill_result(skill::uninstall(args));
     }
 
     let data_dir = resolve_data_dir(cli.data_dir.clone());

@@ -10,9 +10,6 @@ pub enum ElenchusError {
     #[error("No paused session found to resume. Inspect sessions with `elenchus list`.")]
     NoPausedSession,
 
-    #[error("Multiple active sessions found ({ids}). Specify one with `--session <id>`.")]
-    AmbiguousSession { ids: String },
-
     #[error(
         "Multiple paused sessions found ({ids}). Specify one with `elenchus resume --session <id>`."
     )]
@@ -92,11 +89,6 @@ pub enum ElenchusError {
     #[error("`verify --result pass` requires `--scenario \"<one-line scenario summary>\"`.")]
     MissingScenario,
 
-    #[error(
-        "An active session ({ids}) is already running. Pause it with `elenchus pause` before starting a review."
-    )]
-    ActiveSessionExists { ids: String },
-
     #[error("Empty input for `{field}` is not allowed.")]
     EmptyField { field: &'static str },
 
@@ -112,7 +104,6 @@ impl ElenchusError {
         match self {
             Self::NoActiveSession => "NO_ACTIVE_SESSION",
             Self::NoPausedSession => "NO_PAUSED_SESSION",
-            Self::AmbiguousSession { .. } => "AMBIGUOUS_SESSION",
             Self::AmbiguousPausedSession { .. } => "AMBIGUOUS_PAUSED_SESSION",
             Self::SessionNotFound { .. } => "SESSION_NOT_FOUND",
             Self::SessionPaused { .. } => "SESSION_PAUSED",
@@ -132,7 +123,6 @@ impl ElenchusError {
             Self::InvalidVerifyCount { .. } => "INVALID_VERIFY_COUNT",
             Self::MissingFailReason => "MISSING_FAIL_REASON",
             Self::MissingScenario => "MISSING_SCENARIO",
-            Self::ActiveSessionExists { .. } => "ACTIVE_SESSION_EXISTS",
             Self::EmptyField { .. } => "EMPTY_FIELD",
             Self::Io(_) => "IO_ERROR",
             Self::Json(_) => "JSON_ERROR",

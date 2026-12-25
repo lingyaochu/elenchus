@@ -21,13 +21,6 @@ pub fn review(ctx: &AppContext<'_>, action: ReviewAction<'_>) -> Result<(), Elen
         ReviewAction::Start(id) => id,
     };
 
-    let active_ids = ctx.store.active_session_ids()?;
-    if !active_ids.is_empty() {
-        return Err(ElenchusError::ActiveSessionExists {
-            ids: active_ids.join(", "),
-        });
-    }
-
     let now = now_unix_secs();
     let completed = if let Some(tid) = id {
         ctx.store.load_completed(tid)?
@@ -53,7 +46,8 @@ pub fn review(ctx: &AppContext<'_>, action: ReviewAction<'_>) -> Result<(), Elen
         return Ok(());
     };
 
-    let session = ctx.store.create_review_session(&completed)?;
+    let (session, paused) = ctx.store.create_review_session(&completed)?;
+    ctx.report_auto_paused(&paused);
     ctx.telemetry.record_transition(
         &session,
         Transition {

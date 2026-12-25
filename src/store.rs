@@ -121,25 +121,10 @@ impl SessionStore {
             return Ok(s);
         }
 
-        let active: Vec<Session> = self
-            .list()?
+        self.list()?
             .into_iter()
-            .filter(|s| s.status == SessionStatus::Active)
-            .collect();
-        let mut iter = active.into_iter();
-        match (iter.next(), iter.next()) {
-            (None, _) => Err(ElenchusError::NoActiveSession),
-            (Some(single), None) => Ok(single),
-            (Some(first), Some(second)) => {
-                let ids = [first, second]
-                    .into_iter()
-                    .chain(iter)
-                    .map(|s| s.id)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                Err(ElenchusError::AmbiguousSession { ids })
-            }
-        }
+            .find(|s| s.status == SessionStatus::Active)
+            .ok_or(ElenchusError::NoActiveSession)
     }
 
     /// Resolve a paused session for `resume`.
@@ -173,34 +158,45 @@ impl SessionStore {
         }
     }
 
-    pub fn active_session_ids(&self) -> Result<Vec<String>, ElenchusError> {
-        Ok(self
-            .list()?
-            .into_iter()
-            .filter(|s| s.status == SessionStatus::Active)
-            .map(|s| s.id)
-            .collect())
+    /// Pause every active session except `keep_id`, preserving the single-active invariant.
+    pub fn pause_active_except(
+        &self,
+        keep_id: Option<&str>,
+    ) -> Result<Vec<(Session, u64)>, ElenchusError> {
+        let mut paused = Vec::new();
+        for mut s in self.list()? {
+            if s.status == SessionStatus::Active && Some(s.id.as_str()) != keep_id {
+                let elapsed = s.touch();
+                s.status = SessionStatus::Paused;
+                s.pause_count += 1;
+                self.save(&s)?;
+                paused.push((s, elapsed));
+            }
+        }
+        Ok(paused)
     }
 
-    /// Create a fresh session with a collision-free ID.
+    /// Create a fresh active session, auto-pausing any previously active session.
     pub fn create_session(
         &self,
         topic: &str,
         track: TrackKind,
         parent_id: Option<String>,
         parent_context: Option<ParentContext>,
-    ) -> Result<Session, ElenchusError> {
+    ) -> Result<(Session, Vec<(Session, u64)>), ElenchusError> {
         let session = Session::new(topic, track, parent_id, parent_context)?;
-        self.persist_new(session)
+        let paused = self.pause_active_except(None)?;
+        Ok((self.persist_new(session)?, paused))
     }
 
-    /// Create a standalone cold review session.
+    /// Create a standalone cold review session, auto-pausing any previously active session.
     pub fn create_review_session(
         &self,
         completed: &CompletedSession,
-    ) -> Result<Session, ElenchusError> {
+    ) -> Result<(Session, Vec<(Session, u64)>), ElenchusError> {
         let session = Session::new_review(completed)?;
-        self.persist_new(session)
+        let paused = self.pause_active_except(None)?;
+        Ok((self.persist_new(session)?, paused))
     }
 
     // --- Completed history ---

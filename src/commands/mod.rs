@@ -70,6 +70,26 @@ impl AppContext<'_> {
         println!("{}", session.render_turn(self.prompts));
     }
 
+    /// Record telemetry and print a concise notice for any prior active sessions auto-paused on switch.
+    pub fn report_auto_paused(&self, paused: &[(Session, u64)]) {
+        for (prev, elapsed) in paused {
+            let phase = prev.phase_machine_name();
+            self.telemetry.record_transition(
+                prev,
+                Transition {
+                    cmd: "auto_pause",
+                    from_phase: phase,
+                    to_phase: phase,
+                    elapsed_sec: *elapsed,
+                },
+            );
+            println!(
+                "Auto-paused previous active session `{}` (topic: \"{}\").\n",
+                prev.id, prev.topic
+            );
+        }
+    }
+
     /// The parent that resumes when `session` closes, if it still exists.
     pub fn parent_to_resume(&self, session: &Session) -> Option<Session> {
         session

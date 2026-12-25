@@ -907,15 +907,35 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
         "expected higher-R due item ({id_a}) before lower-R ({id_b}):\n{out}"
     );
 
-    // 4. Active session blocks `review` (must pause first), while `start` stays silent about reviews
+    // 4. Starting a new topic or review auto-pauses any prior active session instead of blocking,
+    //    and `resume` cleanly switches focus back while auto-pausing the current active session.
+    let (ok, abandoned_out, err) = run_cli(&dir, &["start", "--topic", "Abandoned Chat Topic"]);
+    assert!(ok, "abandoned start failed: {err}");
+    let abandoned_sid = extract_session_id(&abandoned_out);
+
     let (ok, start_out, err) = run_cli(&dir, &["start", "--topic", "TCP Congestion Control"]);
     assert!(ok, "start failed: {err}");
+    assert!(start_out.contains(&format!(
+        "Auto-paused previous active session `{abandoned_sid}`"
+    )));
     assert!(!start_out.contains("DUE REVIEW"));
     let active_sid = extract_session_id(&start_out);
 
-    let (ok, _, err) = run_cli(&dir, &["review"]);
-    assert!(!ok);
-    assert!(err.contains("ACTIVE_SESSION_EXISTS"));
+    // Clean up the abandoned paused session directly with `--session <id> abort`
+    let (ok, _, err) = run_cli(&dir, &["--session", &abandoned_sid, "abort"]);
+    assert!(ok, "abort paused session failed: {err}");
+
+    // `review` auto-pauses TCP session; aborting review and running `resume` restores TCP session
+    let (ok, review_out, err) = run_cli(&dir, &["review"]);
+    assert!(ok, "review while active failed: {err}");
+    assert!(review_out.contains(&format!(
+        "Auto-paused previous active session `{active_sid}`"
+    )));
+    let (ok, _, err) = run_cli(&dir, &["abort", "--reason", "other"]);
+    assert!(ok, "abort temporary review failed: {err}");
+    let (ok, resumed_out, err) = run_cli(&dir, &["resume"]);
+    assert!(ok, "resume TCP session failed: {err}");
+    assert!(resumed_out.contains(&format!("Session: {active_sid} [active]")));
 
     // Conflicting review mode flags are rejected by clap at parse time
     let (ok, _, err) = run_cli(&dir, &["review", "--id", &id_a, "--retire", &id_b]);
@@ -1095,11 +1115,12 @@ fn dsr_review_scheduling_auto_settlement_lapse_and_retire() {
         .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
         .filter(|e| e["event"] == "review_summary")
         .collect();
-    assert_eq!(review_events.len(), 4);
-    assert_eq!(review_events[0]["outcome"], "clean");
-    assert_eq!(review_events[1]["outcome"], "lapse");
-    assert_eq!(review_events[2]["outcome"], "aborted");
-    assert_eq!(review_events[3]["outcome"], "lapse");
+    assert_eq!(review_events.len(), 5);
+    assert_eq!(review_events[0]["outcome"], "aborted");
+    assert_eq!(review_events[1]["outcome"], "clean");
+    assert_eq!(review_events[2]["outcome"], "lapse");
+    assert_eq!(review_events[3]["outcome"], "aborted");
+    assert_eq!(review_events[4]["outcome"], "lapse");
 
     let _ = fs::remove_dir_all(&dir);
 }

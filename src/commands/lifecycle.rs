@@ -10,7 +10,8 @@ use crate::commands::AppContext;
 use crate::commands::review::settle_review_abort;
 
 pub fn start(ctx: &AppContext<'_>, topic: &str, track: TrackKind) -> Result<(), ElenchusError> {
-    let session = ctx.store.create_session(topic, track, None, None)?;
+    let (session, paused) = ctx.store.create_session(topic, track, None, None)?;
+    ctx.report_auto_paused(&paused);
     ctx.telemetry.record_transition(
         &session,
         Transition {
@@ -31,11 +32,10 @@ pub fn subsession(
 ) -> Result<(), ElenchusError> {
     let (mut parent, parent_phase) = ctx.load_active(false)?;
     parent.guard("subsession")?;
+    if topic.trim().is_empty() {
+        return Err(ElenchusError::EmptyField { field: "topic" });
+    }
 
-    // Validate child topic before pausing parent.
-    let child = ctx
-        .store
-        .create_session(topic, track, Some(parent.id.clone()), None)?;
     let elapsed = parent.touch();
     parent.status = SessionStatus::Paused;
     parent.subsession_count += 1;
@@ -50,6 +50,11 @@ pub fn subsession(
             elapsed_sec: elapsed,
         },
     );
+
+    let (child, paused) = ctx
+        .store
+        .create_session(topic, track, Some(parent.id.clone()), None)?;
+    ctx.report_auto_paused(&paused);
     ctx.telemetry.record_transition(
         &child,
         Transition {
@@ -93,9 +98,10 @@ pub fn unpack(
         from_summary: completed.summary.clone(),
         interface,
     };
-    let session = ctx
+    let (session, paused) = ctx
         .store
         .create_session(&topic, track, None, Some(parent_ctx))?;
+    ctx.report_auto_paused(&paused);
     ctx.telemetry.record_transition(
         &session,
         Transition {
@@ -136,6 +142,8 @@ pub fn pause(ctx: &mut AppContext<'_>) -> Result<(), ElenchusError> {
 
 pub fn resume(ctx: &mut AppContext<'_>) -> Result<(), ElenchusError> {
     let (mut session, phase) = ctx.load_paused()?;
+    let paused = ctx.store.pause_active_except(Some(&session.id))?;
+    ctx.report_auto_paused(&paused);
     session.status = SessionStatus::Active;
     ctx.commit_turn(&mut session, "resume", phase)
 }

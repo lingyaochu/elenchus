@@ -38,12 +38,12 @@ Elenchus runs a strict, CLI-backed state machine (`elenchus`) to keep ~30-minute
 
 ## CLI Command Quick Reference
 
-If only one active session exists, `--session <id>` can be omitted.
+At most one session is active at a time (starting, unpacking, reviewing, or resuming automatically pauses any prior active session); pass `--session <id>` only when targeting a specific paused session.
 
 | Command | Phase | Purpose |
 | :--- | :--- | :--- |
 | `elenchus start --topic "<topic>"` | Any | Start a new session in Phase A |
-| `elenchus review [--id <id> \| --retire <id> \| --unretire <id>]` | No active session (retire/unretire: Any) | Start a 1-question cold DSR review (auto-picks highest-R due item, or lists upcoming candidates if none due), or toggle retirement |
+| `elenchus review [--id <id> \| --retire <id> \| --unretire <id>]` | Any | Start a 1-question cold DSR review (auto-picks highest-R due item, or lists upcoming candidates if none due), or toggle retirement |
 | `elenchus unpack [--from <session_id>] --id <n>` | Any | Open a sealed module from a completed session as a fresh next-layer session |
 | `elenchus list` | Any | List due reviews, active/paused sessions, and completed sessions with unpackable modules |
 | `elenchus history [--limit <n> \| --all] [--query "<text>"]` | Any | List completed sessions (newest first) with summaries and metadata |

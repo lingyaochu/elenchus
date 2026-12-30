@@ -14,11 +14,14 @@ Elenchus isn't built for that. It exists to preserve the autonomy of thinking fo
 
 ## What It Is & How to Use It
 
-Elenchus is a local CLI state machine paired with an agent skill, designed for focused ~30-minute learning sessions. The CLI tracks session state and feeds your agent only the rules for the current step, keeping each turn focused on one question at a time—pushing you to derive, verify, and fix your own reasoning gaps instead of handing out answers. It currently ships with the `theory` track for deduction-based topics (math, physics, CS, systems).
+Elenchus is a local CLI state machine paired with an agent skill for ~30-minute learning sessions. It currently ships with the `theory` track for deduction-based topics (math, physics, CS, systems).
+
+It is built for topics you actually want to understand, with irrelevant difficulty and ceremony stripped away. Each session stays on one abstraction layer and seals lower-level prerequisites behind one-line interfaces so you don't get sidetracked by deeper dependencies; you can unpack any sealed module into its own session later. There are no note templates, skill trees, or grading rubrics. The local CLI tracks progress and feeds your agent only the rules for the current step, keeping each turn to one focused question. Once you work through the derivation, Elenchus checks your understanding with boundary and transfer cases, schedules a one-question cold review days later to make sure it stuck, and keeps past sessions searchable as context for later conversations.
 
 Once installed, **you do not run CLI commands yourself**. Talk to your agent in plain language and it calls `elenchus` under the hood:
 
 - **Learn a topic**: `"Use Elenchus to walk me through deriving Shannon entropy"`
+- **Unpack a sealed module**: `"Unpack one of the sealed modules from my last Elenchus session"`
 - **Review what's due**: `"Check what's due for Elenchus review and quiz me"`
 
 When you finish—or ask to stop—the agent exits Elenchus mode and returns to normal conversation.
